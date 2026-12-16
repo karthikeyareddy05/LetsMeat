@@ -17,9 +17,8 @@ window.LM_CONFIG = {
   // The only account allowed into /admin
   adminEmail: "karthiknandireddy1@gmail.com",
 
-  // DEMO MODE ONLY: SHA-256 of the starting admin password.
-  // In LIVE mode the password lives in Firebase Authentication instead.
-  demoAdminPasswordHash: "ff2d8a09d53abb94fe41f673c5341125ecc292c660d69a926ea1f38482e358b3",
+  // DEMO MODE ONLY (not used with MongoDB backend)
+  demoAdminPasswordHash: "",
 
   // WhatsApp OTP login (LIVE mode). After deploying /functions, put the base URL here, e.g.
   // "https://asia-south1-YOUR-PROJECT-ID.cloudfunctions.net"

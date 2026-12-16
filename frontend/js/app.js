@@ -4,6 +4,7 @@
   const $ = (s,el=document)=>el.querySelector(s);
   const $$ = (s,el=document)=>[...el.querySelectorAll(s)];
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const safeUrl = u => { const s=String(u||'').trim(); return (/^(https?:\/\/|data:image\/[a-z0-9.+-]+;base64,|(\.?\/)?assets\/)/i.test(s)) ? s : ''; };
   const rs = n => '₹' + Math.round(Number(n)||0).toLocaleString('en-IN');
   const kg = n => { n=Number(n)||0; return n<1 ? (n*1000)+' g' : (Math.round(n*10)/10)+' kg' };
   const app = () => $('#app');
@@ -67,14 +68,12 @@
       <a class="brand" href="#/"><span class="logo">L</span><span><b>${esc(CFG.brand)}</b><small>${esc(CFG.tagline)}</small></span></a>
       <nav class="nav-links" id="navlinks">
         <a href="#/#how">How it works</a><a href="#/#cuts">Cuts</a><a href="#/#fresh">Freshness</a><a href="#/#community-buying">Community buying</a><a href="#/blog">Journal</a>
-        ${u&&!admin?'<a class="mob-only" href="#/account">My orders & wallet</a>':''}${u?'':'<a class="mob-only" href="#/login">Sign in</a>'}<a class="mob-only" href="#/order">${esc(C.navReserveLabel)}</a>
+        ${u&&!admin?'<a class="mob-only" href="#/account">My orders & wallet</a>':''}${u?'':'<a class="mob-only" href="#/login">Sign in</a>'}
       </nav>
       <div class="nav-right">
         ${u ? (admin ? `<a class="chip" href="#/admin"><span class="av">A</span>Admin</a>`
                      : `<a class="chip" href="#/account"><span class="av">${esc((u.name||u.phone||u.email||'U')[0].toUpperCase())}</span>${esc((u.name||'').split(' ')[0]||'Account')}</a>`)
             : `<a class="chip" href="#/login" style="${onDark?'background:transparent;color:#F3EADB;border-color:rgba(243,234,219,.35)':''}">Sign in</a>`}
-        <a class="btn btn-gold btn-sm hide-sm" href="#/order">${esc(C.navReserveLabel)}</a>
-        <a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="${waLink()}" aria-label="${esc(C.navWhatsappLabel)}">${waIcon(18)}<span>${esc(C.navWhatsappLabel)}</span></a>
         <button class="burger" aria-label="Menu" onclick="document.getElementById('navlinks').classList.toggle('open')">☰</button>
       </div></div></header>`;
   }
@@ -268,7 +267,7 @@
     const h = location.hash.split('#')[2]; if (h) setTimeout(()=>{ const el=document.getElementById(h); el && el.scrollIntoView() },50);
   }
 
-  const postCard = p => `<a class="post-card" href="#/blog/${esc(p.slug||p.id)}"><div class="cover" style="background-image:url('${esc(p.cover||'assets/hero-mutton.jpg')}')"></div><div class="b"><p class="eyebrow m mb0">${new Date(p.createdAt||Date.now()).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})}</p><h3>${esc(p.title)}</h3><p>${esc(p.excerpt)}</p></div></a>`;
+  const postCard = p => `<a class="post-card" href="#/blog/${esc(p.slug||p.id)}"><div class="cover" style="background-image:url('${esc(safeUrl(p.cover)||'assets/hero-mutton.jpg')}')"></div><div class="b"><p class="eyebrow m mb0">${new Date(p.createdAt||Date.now()).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})}</p><h3>${esc(p.title)}</h3><p>${esc(p.excerpt)}</p></div></a>`;
 
   async function pageBlog(slug){
     const {site}=await LM.settings(); const posts=await LM.posts();
@@ -324,7 +323,6 @@
     }
     app().innerHTML = shell(`<section style="padding:70px 0 110px"><div class="wrap">
       <div class="box otp-wrap" style="padding:36px" id="signin"></div>
-      <p class="small muted" style="text-align:center;margin-top:18px">Team member? <a href="#/admin">Admin login</a></p>
       <div id="recaptcha-box"></div></div></section>`, site);
     const box = $('#signin');
     let phone = '', resendT = null;

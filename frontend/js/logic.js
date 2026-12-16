@@ -114,6 +114,7 @@
   // Create order (payment is simulated here — see README for Razorpay)
   async function placeOrder(o){
     const user = Store.user; if(!user) throw new Error('Please sign in first');
+    if (typeof Store.placeOrder === 'function') return Store.placeOrder(o);
     const profile = await Store.get('users', user.uid) || {};
     const wallet = Math.max(0, Number(profile.wallet)||0);
     const subtotal = Math.round(o.pricePerKg * o.weightKg);

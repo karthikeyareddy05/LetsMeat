@@ -187,6 +187,7 @@
       async sendOtp(phone){ return api('/auth/otp/send',{method:'POST',body:JSON.stringify({phone})}) },
       async verifyOtp(phone,code){ currentUser=await api('/auth/otp/verify',{method:'POST',body:JSON.stringify({phone,code})}); emit(); return currentUser },
       async signOut(){ await api('/auth/logout',{method:'POST'}); currentUser=null; emit() },
+      async placeOrder(order){ return api('/orders',{method:'POST',body:JSON.stringify(order)}) },
       async resetDemo(){ return }
     };
   }
