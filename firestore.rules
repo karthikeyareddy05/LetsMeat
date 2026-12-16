@@ -1,0 +1,67 @@
+rules_version = '2';
+// Let's Meat — Firestore security rules
+// Admin = the email/password account karthiknandireddy1@gmail.com
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.email == 'karthiknandireddy1@gmail.com'
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+    function isMe(uid) { return signedIn() && request.auth.uid == uid; }
+
+    // Public catalogue & content: anyone reads, only admin writes
+    match /settings/{id}           { allow read: if true; allow write: if isAdmin(); }
+    match /products/{id}           { allow read: if true; allow write: if isAdmin(); }
+    match /posts/{id}              { allow read: if true; allow write: if isAdmin(); }
+    match /customSocieties/{id}    { allow read: if true; allow write: if isAdmin(); }
+    match /communityOverrides/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /settlements/{id}        { allow read, write: if isAdmin(); }
+    match /media/{id}              { allow read: if true; allow write: if isAdmin(); }   // admin-uploaded website images
+    match /otps/{id}               { allow read, write: if false; }                      // WhatsApp OTPs: server only
+
+    // Weekend community progress counters: customers may only ADD (max 10 kg / 1 order per write)
+    match /progress/{id} {
+      function prev(f) { return resource == null ? 0 : resource.data.get(f, 0); }
+      allow read: if true;
+      allow write: if isAdmin();
+      allow create, update: if signedIn()
+        && request.resource.data.keys().hasOnly(['kg','orders'])
+        && (request.resource.data.get('kg',0) - prev('kg')) >= 0
+        && (request.resource.data.get('kg',0) - prev('kg')) <= 10
+        && (request.resource.data.get('orders',0) - prev('orders')) <= 1;
+    }
+
+    // Customer profiles: own profile only; wallet can only go DOWN (spent). Credits come from admin.
+    match /users/{uid} {
+      allow read: if isMe(uid) || isAdmin();
+      allow create: if isMe(uid) && request.resource.data.get('wallet', 0) == 0;
+      allow update: if isAdmin() || (isMe(uid)
+        && request.resource.data.get('wallet', 0) <= resource.data.get('wallet', 0)
+        && request.resource.data.get('wallet', 0) >= 0);
+      allow delete: if isAdmin();
+    }
+
+    // Orders: customer creates & reads own; only admin edits status/credits
+    match /orders/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'paid'
+        && !('communityCredit' in request.resource.data);
+      allow update, delete: if isAdmin();
+    }
+
+    match /walletTx/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isAdmin() || (signedIn() && request.resource.data.uid == request.auth.uid && request.resource.data.amount < 0);
+      allow update, delete: if isAdmin();
+    }
+
+    // Community onboarding form: anyone can submit, admin reads
+    match /requests/{id} {
+      allow create: if true;
+      allow read, update, delete: if isAdmin();
+    }
+  }
+}
