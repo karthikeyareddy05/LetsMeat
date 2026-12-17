@@ -153,7 +153,13 @@ async function connect() {
   if (!client) throw new Error('MongoDB is not configured');
   await client.connect();
   db = client.db(process.env.MONGODB_DB || 'letsmeat');
-  await db.collection('otpCodes').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }).catch(() => {});
+  await Promise.all([
+    db.collection('otpCodes').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    db.collection('orders').createIndex({ uid: 1, createdAt: -1 }),
+    db.collection('orders').createIndex({ weekend: 1 }),
+    db.collection('walletTx').createIndex({ uid: 1, createdAt: -1 }),
+    db.collection('requests').createIndex({ createdAt: -1 }),
+  ]).catch(() => {});
 }
 
 function requireDb(_req, res, next) {
@@ -174,7 +180,7 @@ function tokenUser(req) {
 function cookieOptions(maxAgeMs) {
   return {
     httpOnly: true,
-    sameSite: isProd ? 'none' : 'lax',
+    sameSite: (isProd && allowedOrigins.length > 0) ? 'none' : 'lax',
     secure: isProd,
     maxAge: maxAgeMs,
   };

@@ -1,4 +1,4 @@
-/* Data layer: one API, three backends (browser demo / Firebase / MongoDB + Express). */
+/* Data layer: one API, two backends (MongoDB + Express / browser demo). */
 (function(){
   const CFG = window.LM_CONFIG;
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
@@ -75,80 +75,6 @@
     };
   }
 
-  /* ---------------- FIREBASE ---------------- */
-  function FirebaseBackend(conf){
-    let fs, auth, FV;
-    const loadScript = src => new Promise((res,rej)=>{ const s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=()=>rej(new Error('Could not load '+src)); document.head.appendChild(s) });
-    return {
-      mode:'firebase',
-      async init(){
-        const v='10.12.2', base='https://www.gstatic.com/firebasejs/'+v+'/';
-        await loadScript(base+'firebase-app-compat.js');
-        await loadScript(base+'firebase-auth-compat.js');
-        await loadScript(base+'firebase-firestore-compat.js');
-        firebase.initializeApp(conf);
-        fs = firebase.firestore(); auth = firebase.auth(); FV = firebase.firestore.FieldValue;
-        await new Promise(res=>{
-          let first=true;
-          auth.onAuthStateChanged(u=>{
-            const pid=(u&&u.providerData[0]||{}).providerId;
-            const phone = u ? (u.phoneNumber || (u.uid.startsWith('wa_') ? '+'+u.uid.slice(3) : '')) : '';
-            currentUser = u ? { uid:u.uid, email:(u.email||'').toLowerCase(), phone, name:u.displayName||'', photo:u.photoURL,
-              provider: pid==='password' ? 'password' : pid==='google.com' ? 'google' : 'phone' } : null;
-            emit(); if(first){ first=false; res() }
-          });
-        });
-      },
-      async get(c,id){ const s=await fs.collection(c).doc(id).get(); return s.exists ? {id:s.id,...s.data()} : null },
-      async list(c){ const s=await fs.collection(c).get(); return s.docs.map(d=>({id:d.id,...d.data()})) },
-      async where(c,f,v){ const s=await fs.collection(c).where(f,'==',v).get(); return s.docs.map(d=>({id:d.id,...d.data()})) },
-      async set(c,id,data,merge=true){ await fs.collection(c).doc(id).set(data,{merge}); return id },
-      async add(c,data){ const r=await fs.collection(c).add(data); return r.id },
-      async del(c,id){ await fs.collection(c).doc(id).delete() },
-      async incr(c,id,field,n){ await fs.collection(c).doc(id).set({[field]:FV.increment(n)},{merge:true}) },
-      async signInGoogle(){ const p=new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({prompt:'select_account'}); await auth.signInWithPopup(p); return currentUser },
-      async signInAdmin(email,pw){
-        if(email.trim().toLowerCase() !== CFG.adminEmail.toLowerCase()) throw new Error('This email is not an admin account.');
-        try{ await auth.signInWithEmailAndPassword(email.trim(),pw) }
-        catch(e){ throw new Error(e.code==='auth/invalid-credential'||e.code==='auth/wrong-password' ? 'Wrong email or password.' : e.message) }
-        return currentUser;
-      },
-      async changeAdminPassword(oldPw,newPw){
-        const u=auth.currentUser; const cred=firebase.auth.EmailAuthProvider.credential(u.email,oldPw);
-        await u.reauthenticateWithCredential(cred); await u.updatePassword(newPw);
-      },
-      _conf:null,
-      async sendOtp(phone){
-        const wa = CFG.whatsappOtp && CFG.whatsappOtp.endpoint;
-        if (wa){
-          const r = await fetch(wa.replace(/\/$/,'')+'/sendOtp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:'91'+phone})});
-          const j = await r.json().catch(()=>({}));
-          if(!r.ok) throw new Error(j.error||'Could not send the WhatsApp code. Try again.');
-          return { channel:'whatsapp' };
-        }
-        // Fallback: Firebase SMS OTP (needs Phone sign-in enabled in Firebase)
-        if(!this._rc){ this._rc = new firebase.auth.RecaptchaVerifier('recaptcha-box',{size:'invisible'}) }
-        try{ this._conf = await auth.signInWithPhoneNumber('+91'+phone, this._rc) }
-        catch(e){ try{ this._rc.clear() }catch(_){}; this._rc=null; throw new Error(e.code==='auth/too-many-requests'?'Too many attempts. Try again later.':(e.message||'Could not send code')) }
-        return { channel:'sms' };
-      },
-      async verifyOtp(phone, code){
-        const wa = CFG.whatsappOtp && CFG.whatsappOtp.endpoint;
-        if (wa){
-          const r = await fetch(wa.replace(/\/$/,'')+'/verifyOtp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:'91'+phone, code:String(code).trim()})});
-          const j = await r.json().catch(()=>({}));
-          if(!r.ok || !j.token) throw new Error(j.error||'Wrong code. Please try again.');
-          await auth.signInWithCustomToken(j.token); return currentUser;
-        }
-        if(!this._conf) throw new Error('Please request a new code.');
-        try{ await this._conf.confirm(String(code).trim()) }catch(e){ throw new Error('Wrong code. Please try again.') }
-        return currentUser;
-      },
-      async signOut(){ await auth.signOut() },
-      async resetDemo(){}
-    };
-  }
-
   /* ---------------- MONGODB ---------------- */
   function MongoBackend(conf){
     const base=((conf&&conf.apiBase)||'/api').replace(/\/$/,'');
@@ -194,9 +120,7 @@
 
   const backend = (CFG.mongo && CFG.mongo.apiBase)
     ? MongoBackend(CFG.mongo)
-    : CFG.firebase
-      ? FirebaseBackend(CFG.firebase)
-      : DemoBackend();
+    : DemoBackend();
   Object.defineProperty(backend, 'user', { get(){ return currentUser } });
   window.Store = Object.assign(backend, {
     uid,
