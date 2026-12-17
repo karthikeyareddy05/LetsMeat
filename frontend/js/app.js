@@ -171,8 +171,8 @@
     for (let i=6;i>=0;i--){ const d=new Date(sun); d.setDate(sun.getDate()-i); days.push(d) }
     const openIdx = days.findIndex(d=>d.toDateString()===w.open.toDateString());
     const closeIdx = days.findIndex(d=>d.toDateString()===w.close.toDateString());
-    const L = i => ((i + .5) / 7 * 100);
-    const left = openIdx<0 ? 0 : L(openIdx) - 3, right = closeIdx<0 ? 100 : L(closeIdx) + 3;
+    const left = openIdx<0 ? 0 : (openIdx / 7 * 100) + 0.6;
+    const right = closeIdx<0 ? 100 : ((closeIdx + 1) / 7 * 100) - 0.6;
     return `<div class="window" id="orderWindow">
       <div class="win-status ${w.isOpen?'open':''}"><span class="dot"></span><span id="winStatus">${w.isOpen?'Orders are open now':'Next order window'}</span></div>
       <div class="win-rail">
@@ -195,7 +195,7 @@
     const cutoffTxt = site.cutoffHour>12?site.cutoffHour-12+' PM':site.cutoffHour+' AM';
     const metaR = esc(C.heroMetaRight).replace(/^([^·]+)·/,'<span class="g">$1</span>·');
     app().innerHTML = shell(`
-    <section class="hero" style="--hero-img:url('${esc(C.heroImage)}')"><div class="wrap">
+    <section class="hero" style="--hero-img:url('${esc(safeUrl(C.heroImage)||'assets/hero-mutton.jpg')}')"><div class="wrap">
       <span class="pill"><span class="dot"></span>${esc(C.heroEyebrow)}</span>
       <h1>${esc(C.heroTitle1)}<br><span class="it gold">${esc(C.heroTitle2)}</span></h1>
       <p class="lead">${esc(C.heroText)}</p>
@@ -216,7 +216,7 @@
       <div class="split"><div><p class="eyebrow m">${esc(C.cutsEyebrow)}</p><h2>${esc(C.cutsTitle)} <span class="it maroon">${esc(C.cutsTitleItalic)}</span>.</h2></div>
         <p class="muted small" style="max-width:360px">${esc(C.cutsText)}</p></div>
       <div class="cuts">${prods.map(p=>`
-        <div class="cut">${p.image?`<div class="cut-img" style="background-image:url('${esc(p.image)}')"></div>`:''}<div class="tag"><span>${esc(C.cutsTag)}</span><span class="dot"></span></div>
+        <div class="cut">${safeUrl(p.image)?`<div class="cut-img" style="background-image:url('${esc(safeUrl(p.image))}')"></div>`:''}<div class="tag"><span>${esc(C.cutsTag)}</span><span class="dot"></span></div>
           <h3>${esc(p.name)}</h3><div class="sub">${esc(p.tagline)}</div><p>${esc(p.desc)}</p>
           <div class="best"><b>Best for:</b> ${esc(p.bestFor)}</div>
           <div class="foot"><div class="price">${rs(p.price)}<small>PER KG</small></div><a class="res" href="#/order?p=${esc(p.id)}">Reserve →</a></div></div>`).join('')}</div>
@@ -224,7 +224,7 @@
     </div></section>
 
     <section class="dark" id="fresh"><div class="wrap two">
-      <div class="photo"><img src="${esc(C.freshImage)}" alt="" loading="lazy"><div class="cap"><span class="eyebrow" style="display:block;margin-bottom:6px">${esc(C.freshCaptionLabel)}</span>${esc(C.freshCaption)}</div></div>
+      <div class="photo"><img src="${esc(safeUrl(C.freshImage)||'assets/butcher.jpg')}" alt="" loading="lazy"><div class="cap"><span class="eyebrow" style="display:block;margin-bottom:6px">${esc(C.freshCaptionLabel)}</span>${esc(C.freshCaption)}</div></div>
       <div><p class="eyebrow">${esc(C.freshEyebrow)}</p><h2>${esc(C.freshTitle1)} <span class="it gold">${esc(C.freshTitleItalic)}</span> ${esc(C.freshTitle2)}</h2>
         <p class="lead mt2">${esc(C.freshText)}</p>
         <ul class="promises">${[1,2,3,4].map(i=>`<li><div><b>${esc(C['fresh'+i+'t'])}</b><span>${esc(C['fresh'+i+'d'])}</span></div></li>`).join('')}</ul></div>
@@ -256,7 +256,7 @@
     ${posts.length ? `<section><div class="wrap"><div class="split"><div><p class="eyebrow m">${esc(C.jEyebrow)}</p><h2>${esc(C.jTitle)} <span class="it maroon">${esc(C.jTitleItalic)}</span>.</h2></div><a class="btn btn-line" href="#/blog">All posts</a></div>
       <div class="posts">${posts.slice(0,3).map(postCard).join('')}</div></div></section>` : ''}
 
-    <section class="final" style="--final-img:url('${esc(C.finalImage)}')"><div class="wrap">
+    <section class="final" style="--final-img:url('${esc(safeUrl(C.finalImage)||'assets/curry.jpg')}')"><div class="wrap">
       <p class="eyebrow">${esc(C.finalEyebrow)}</p><h2>${esc(C.finalTitle1)}<br><span class="it gold">${esc(C.finalTitle2)}</span></h2>
       <p class="lead" style="margin:18px auto 0;color:#C9BDAD">${esc(C.finalText)}</p>
       <div class="count-label mt2"><span class="dot"></span>Orders close in</div>${countdownHTML('cd2')}
