@@ -1,0 +1,10 @@
+{
+  "name": "lets-meat-website",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm --prefix backend install",
+    "start": "npm --prefix backend start",
+    "install:backend": "npm --prefix backend install",
+    "dev": "npm --prefix backend run dev"
+  }
+}
