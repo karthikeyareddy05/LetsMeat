@@ -630,13 +630,38 @@ async function autoReplyTo(message) {
     const products = await listActiveProducts();
     const rows = products.map((p) => ({ id: `cut:${p.id}`, title: p.name, description: `₹${p.price}/kg` }));
     const welcome = (process.env.WHATSAPP_WELCOME_TEXT || '').trim() || "Welcome to Let's Meat! 🥩";
-    const body = prefix ? `${prefix}\n\nTap *Choose Cut* below to order.` : `${welcome}\nTap *Choose Cut* below to start your Sunday order.`;
+    const greeting = user.name ? `Welcome back, *${user.name}*! 🥩` : welcome;
+    const body = prefix ? `${prefix}\n\nTap *Choose Cut* below to order.` : `${greeting}\nTap *Choose Cut* below to start your Sunday order.`;
     await sendList(body, 'Choose Cut', rows, { step: 'cut', draft: {}, updatedAt: Date.now() });
   };
+
+  const askCommunity = async (nextDraft, prefix = '') => {
+    const msg = prefix ? `${prefix}\n\nType your *building / community name* to search, or tap *Others*.` : "Type your *building / community name* to search (e.g. My Home Ankura), or tap *Others*.";
+    await sendButtons(msg, [{ id: 'addr_other', title: 'Others' }], { step: 'community', draft: nextDraft, updatedAt: Date.now() });
+  };
+
+  const isRegistered = Boolean(user.name && user.phone && user.societyName && user.flat);
 
   if (expired || wantsRestart) {
     if (lower === 'cancel' || lower === 'order_cancel') {
       await sendText("Order cancelled. Reply *MENU* anytime to order.", null);
+      return;
+    }
+    if (!isRegistered) {
+      if (!user.name) {
+        await sendText("Welcome to *Let's Meat*! 🥩\n\nPlease enter your *Full Name* to get started:", { step: 'reg_name', draft: {}, updatedAt: Date.now() });
+        return;
+      }
+      if (!user.phone) {
+        const wa10 = convId.slice(-10);
+        await sendButtons(
+          `Hi *${user.name}*! Enter your *10-digit mobile number*, or tap below to use this WhatsApp number:`,
+          [{ id: `phone:${wa10}`, title: `Use ${wa10}` }],
+          { step: 'reg_phone', draft: { name: user.name }, updatedAt: Date.now() }
+        );
+        return;
+      }
+      await askCommunity({ name: user.name, phone: user.phone }, `Hi *${user.name}*! Let's save your delivery address.`);
       return;
     }
     await sendMenu();
@@ -644,6 +669,36 @@ async function autoReplyTo(message) {
   }
 
   const draft = { ...(state.draft || {}) };
+
+  if (state.step === 'reg_name') {
+    const nameVal = rawText.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (nameVal.length < 2) {
+      await sendText("Please enter your *Full Name*:", { ...state, updatedAt: Date.now() });
+      return;
+    }
+    draft.name = nameVal;
+    await db.collection('users').updateOne({ _id: uid }, { $set: { name: nameVal } }, { upsert: true });
+    const wa10 = convId.slice(-10);
+    await sendButtons(
+      `Thanks, *${nameVal}*! Enter your *10-digit mobile number*, or tap below to use this WhatsApp number:`,
+      [{ id: `phone:${wa10}`, title: `Use ${wa10}` }],
+      { step: 'reg_phone', draft, updatedAt: Date.now() }
+    );
+    return;
+  }
+
+  if (state.step === 'reg_phone') {
+    const phRaw = lower.startsWith('phone:') ? lower.slice(6) : rawText;
+    const ph10 = phRaw.replace(/\D/g, '').slice(-10);
+    if (!/^[6-9]\d{9}$/.test(ph10)) {
+      await sendText("Please enter a valid *10-digit mobile number* (e.g. 9848012345):", { ...state, updatedAt: Date.now() });
+      return;
+    }
+    draft.phone = '+91 ' + ph10;
+    await db.collection('users').updateOne({ _id: uid }, { $set: { phone: draft.phone } }, { upsert: true });
+    await askCommunity(draft);
+    return;
+  }
 
   const askSlot = async (nextDraft) => {
     const site = await loadSite();
@@ -699,57 +754,80 @@ async function autoReplyTo(message) {
     if (lower === 'addr_saved' || lower === 'yes' || lower === '1') {
       draft.societyKey = user.societyKey;
       draft.societyName = user.societyName;
+      draft.address = user.address || '';
       draft.flat = user.flat;
       await askSlot(draft);
       return;
     }
-    await sendText("Type your *apartment community* name:", { step: 'community', draft, updatedAt: Date.now() });
+    await askCommunity(draft);
     return;
   }
 
   if (state.step === 'community') {
-    const matches = await searchSocieties(rawText, 5);
+    if (lower === 'addr_other' || lower === 'other' || lower === 'others') {
+      await sendText("Please enter your *full delivery address*:", { step: 'other_address', draft, updatedAt: Date.now() });
+      return;
+    }
+    const matches = await searchSocieties(rawText, 9);
     if (matches.length === 1 || (matches.length > 1 && matches[0].name.toLowerCase() === lower)) {
       draft.societyKey = matches[0].key;
       draft.societyName = matches[0].name;
+      draft.address = '';
       await sendText(`*${draft.societyName}* — enter your *Tower & Flat* (e.g. B 402):`, { step: 'flat', draft, updatedAt: Date.now() });
       return;
     }
     if (matches.length > 1) {
       draft.societyChoices = matches.map((m) => ({ key: m.key, name: m.name, area: m.area }));
-      const rows = matches.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || m.district || '' }));
-      await sendList("Multiple communities matched:", 'Choose Community', rows, { step: 'community_pick', draft, updatedAt: Date.now() });
+      const rows = [
+        ...matches.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || m.district || '' })),
+        { id: 'soc:other', title: 'Others', description: 'Enter a custom address' },
+      ];
+      await sendList("Select your building (or choose *Others*):", 'Choose Building', rows, { step: 'community_pick', draft, updatedAt: Date.now() });
       return;
     }
-    if (lower === 'addr_other' || (lower === 'other' && draft.pendingCommunityName)) {
-      draft.societyKey = 'other';
-      draft.societyName = draft.pendingCommunityName || rawText.slice(0, 120);
-      delete draft.pendingCommunityName;
-      await sendText(`*${draft.societyName}* — enter your *Tower & Flat* (e.g. B 402):`, { step: 'flat', draft, updatedAt: Date.now() });
-      return;
-    }
-    draft.pendingCommunityName = rawText.slice(0, 120);
     await sendButtons(
-      `Couldn't find "${draft.pendingCommunityName}" in our list. Type another name or use it as entered:`,
-      [{ id: 'addr_other', title: 'Use as entered' }],
+      `Couldn't find "${rawText.slice(0, 60)}" in our list. Type another name or tap *Others* to enter your address:`,
+      [{ id: 'addr_other', title: 'Others' }],
       { ...state, draft, updatedAt: Date.now() }
     );
     return;
   }
 
   if (state.step === 'community_pick') {
+    if (lower === 'soc:other' || lower === 'addr_other' || lower === 'other' || lower === 'others') {
+      delete draft.societyChoices;
+      await sendText("Please enter your *full delivery address*:", { step: 'other_address', draft, updatedAt: Date.now() });
+      return;
+    }
     const choices = draft.societyChoices || [];
     const idx = lower.startsWith('soc:') ? Number(lower.slice(4)) : (/^\d+$/.test(lower) ? Number(lower) - 1 : -1);
     const picked = (idx >= 0 && idx < choices.length) ? choices[idx] : null;
     if (!picked) {
-      const rows = choices.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || '' }));
-      await sendList("Please select your community:", 'Choose Community', rows, { ...state, updatedAt: Date.now() });
+      const rows = [
+        ...choices.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || '' })),
+        { id: 'soc:other', title: 'Others', description: 'Enter a custom address' },
+      ];
+      await sendList("Please select your building:", 'Choose Building', rows, { ...state, updatedAt: Date.now() });
       return;
     }
     draft.societyKey = picked.key;
     draft.societyName = picked.name;
+    draft.address = '';
     delete draft.societyChoices;
     await sendText(`*${draft.societyName}* — enter your *Tower & Flat* (e.g. B 402):`, { step: 'flat', draft, updatedAt: Date.now() });
+    return;
+  }
+
+  if (state.step === 'other_address') {
+    const addr = rawText.trim().slice(0, 240);
+    if (addr.length < 5) {
+      await sendText("Please enter your *full delivery address*:", { ...state, updatedAt: Date.now() });
+      return;
+    }
+    draft.societyKey = 'other';
+    draft.societyName = addr;
+    draft.address = addr;
+    await sendText("Enter your *Tower & Flat* (or House/Floor no.):", { step: 'flat', draft, updatedAt: Date.now() });
     return;
   }
 
@@ -760,6 +838,15 @@ async function autoReplyTo(message) {
       return;
     }
     draft.flat = flatVal;
+    await db.collection('users').updateOne(
+      { _id: uid },
+      { $set: { societyKey: draft.societyKey, societyName: draft.societyName, address: draft.address || '', flat: draft.flat } },
+      { upsert: true }
+    );
+    if (!draft.productId) {
+      await sendMenu(`Address saved for *${user.name || draft.name}*!`);
+      return;
+    }
     await askSlot(draft);
     return;
   }
@@ -788,7 +875,7 @@ async function autoReplyTo(message) {
   if (state.step === 'confirm') {
     if (lower === 'order_confirm' || /^(yes|y|confirm|ok|sure)$/i.test(lower)) {
       const name = String(user.name || user.waProfileName || prettyPhone(convId)).slice(0, 120);
-      const phone = prettyPhone(convId).replace(/\s+/g, '');
+      const phone = String(user.phone || prettyPhone(convId)).replace(/\s+/g, '');
       const created = await insertOrder({
         uid,
         fields: {
