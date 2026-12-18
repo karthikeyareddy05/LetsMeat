@@ -158,7 +158,9 @@ const sendWhatsAppList = (to, body, buttonText, rows) => graphSend({
 });
 
 const whatsappAdminPhones = new Set(
-  (process.env.WHATSAPP_ADMIN_PHONES || '')
+  [process.env.WHATSAPP_ADMIN_PHONES, process.env.WHATSAPP_ADMIN_PHONE]
+    .filter(Boolean)
+    .join(',')
     .split(',')
     .map((s) => s.replace(/\D/g, '').slice(-10))
     .filter((s) => /^[6-9]\d{9}$/.test(s))
@@ -311,21 +313,32 @@ async function recordOutboundMessage({ wamid, convId, text, via, previewPrefix, 
   return msgId;
 }
 
-async function listActiveProducts() {
+async function listAllProducts() {
   const docs = await db.collection('products').find({}).toArray();
   const byId = new Map();
   for (const [id, p] of Object.entries(DEFAULT_PRODUCTS)) {
-    byId.set(id, { id, name: p.name, price: p.price, sort: 0, active: true });
+    byId.set(id, { id, name: p.name, price: p.price, sort: 0, active: true, deleted: false });
   }
   for (const d of docs) {
     const id = String(d._id);
     const prev = byId.get(id) || {};
     const price = Number(d.price ?? d.pricePerKg ?? prev.price);
-    byId.set(id, { id, name: String(d.name || prev.name || id), price, sort: Number(d.sort ?? 99), active: d.active !== false });
+    byId.set(id, {
+      id,
+      name: String(d.name || prev.name || id),
+      price,
+      sort: Number(d.sort ?? 99),
+      active: d.active !== false && !d.deleted,
+      deleted: Boolean(d.deleted),
+    });
   }
   return [...byId.values()]
-    .filter((p) => p.active && Number.isFinite(p.price) && p.price > 0)
+    .filter((p) => !p.deleted)
     .sort((a, b) => (a.sort - b.sort) || a.name.localeCompare(b.name));
+}
+
+async function listActiveProducts() {
+  return (await listAllProducts()).filter((p) => p.active && Number.isFinite(p.price) && p.price > 0);
 }
 
 async function searchSocieties(query, limit = 5) {
@@ -381,10 +394,55 @@ async function handleAdminWhatsAppCommand(convId, message, rawText) {
     }).catch(() => {});
   };
 
-  if (cmd === '/prices' && parts.length === 1) {
-    const products = await listActiveProducts();
-    const lines = products.map((p) => `• *${p.id}*: ${p.name} — ₹${p.price}/kg`).join('\n');
-    await reply(`*Current Prices*\n${lines}\n\nTo update:\n/price <cut> <amount>\ne.g. \`/price curry 870\`\nor \`/prices curry=870 biryani=900\``);
+  const findProduct = async (target) => {
+    const t = String(target || '').trim().toLowerCase();
+    const all = await listAllProducts();
+    return all.find((p) => p.id.toLowerCase() === t || p.name.toLowerCase() === t)
+      || all.find((p) => p.name.toLowerCase().includes(t) || p.id.toLowerCase().includes(t));
+  };
+
+  if (cmd === '/admin' || cmd === '/help') {
+    await reply(
+      `*WhatsApp Admin Commands*\n` +
+      `• \`/cuts\` or \`/prices\` — list all cuts & prices\n` +
+      `• \`/addcut <name> <price>\` — add new cut\n` +
+      `• \`/price <cut> <amount>\` — update price\n` +
+      `• \`/prices curry=870 biryani=900\` — bulk update\n` +
+      `• \`/rename <cut> | <new name>\` — rename cut\n` +
+      `• \`/hidecut <cut>\` / \`/showcut <cut>\` — pause/resume\n` +
+      `• \`/removecut <cut>\` — remove cut\n` +
+      `• \`/slots\` · \`/addslot <text>\` · \`/removeslot <#>\`\n` +
+      `• \`/orders\` — upcoming Sunday summary`
+    );
+    return true;
+  }
+
+  if ((cmd === '/prices' || cmd === '/cuts') && parts.length === 1) {
+    const products = await listAllProducts();
+    const lines = products.map((p) => `• *${p.id}*: ${p.name} — ₹${p.price}/kg${p.active ? '' : ' (paused)'}`).join('\n');
+    await reply(`*Cuts & Prices*\n${lines || 'No cuts configured.'}\n\nSend \`/admin\` for all commands.`);
+    return true;
+  }
+
+  if (cmd === '/addcut') {
+    if (parts.length < 3) {
+      await reply('Usage: `/addcut <name> <price>` (e.g. `/addcut Mutton Chops 980`)');
+      return true;
+    }
+    const price = Math.round(Number(parts[parts.length - 1]));
+    const name = parts.slice(1, -1).join(' ').trim().slice(0, 80);
+    if (!name || !Number.isFinite(price) || price <= 0 || price > 100000) {
+      await reply('Enter a valid cut name and price (e.g. `/addcut Mutton Chops 980`).');
+      return true;
+    }
+    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || `cut-${Date.now().toString(36)}`;
+    const all = await listAllProducts();
+    await db.collection('products').updateOne(
+      { _id: id },
+      { $set: { name, price, active: true, deleted: false, sort: all.length + 1, updatedAt: Date.now() } },
+      { upsert: true }
+    );
+    await reply(`Added cut: *${name}* (\`${id}\`) — *₹${price}/kg*`);
     return true;
   }
 
@@ -408,10 +466,9 @@ async function handleAdminWhatsAppCommand(convId, message, rawText) {
       await reply('Usage: `/price curry 870` or `/prices curry=870 biryani=900`');
       return true;
     }
-    const products = await listActiveProducts();
     const changed = [];
     for (const u of updates) {
-      const match = products.find((p) => p.id.toLowerCase() === u.target || p.name.toLowerCase().includes(u.target));
+      const match = await findProduct(u.target);
       if (!match) continue;
       await db.collection('products').updateOne(
         { _id: match.id },
@@ -420,11 +477,98 @@ async function handleAdminWhatsAppCommand(convId, message, rawText) {
       );
       changed.push(`• *${match.name}*: ₹${match.price} → *₹${u.price}/kg*`);
     }
-    if (!changed.length) {
-      await reply(`No matching cut found. Send \`/prices\` to see cut IDs.`);
+    await reply(changed.length ? `Prices updated:\n${changed.join('\n')}` : 'No matching cut found. Send `/cuts` to see cut IDs.');
+    return true;
+  }
+
+  if (cmd === '/rename') {
+    const rest = trimmed.slice(cmd.length).trim();
+    const pipe = rest.indexOf('|');
+    if (pipe <= 0) {
+      await reply('Usage: `/rename <cut> | <new name>` (e.g. `/rename curry | Classic Curry Cut`)');
       return true;
     }
-    await reply(`Prices updated:\n${changed.join('\n')}`);
+    const target = rest.slice(0, pipe).trim();
+    const newName = rest.slice(pipe + 1).trim().slice(0, 80);
+    const match = await findProduct(target);
+    if (!match || !newName) {
+      await reply('Cut not found or invalid new name. Send `/cuts` to see cut IDs.');
+      return true;
+    }
+    await db.collection('products').updateOne(
+      { _id: match.id },
+      { $set: { name: newName, updatedAt: Date.now() }, $setOnInsert: { price: match.price, active: true, sort: match.sort } },
+      { upsert: true }
+    );
+    await reply(`Renamed *${match.name}* → *${newName}*`);
+    return true;
+  }
+
+  if (cmd === '/hidecut' || cmd === '/showcut') {
+    const target = parts.slice(1).join(' ').trim();
+    const match = await findProduct(target);
+    if (!match) {
+      await reply(`Cut "${target}" not found. Send \`/cuts\` to see cut IDs.`);
+      return true;
+    }
+    const active = cmd === '/showcut';
+    await db.collection('products').updateOne(
+      { _id: match.id },
+      { $set: { active, updatedAt: Date.now() }, $setOnInsert: { name: match.name, price: match.price, sort: match.sort } },
+      { upsert: true }
+    );
+    await reply(`*${match.name}* is now *${active ? 'active' : 'paused'}*.`);
+    return true;
+  }
+
+  if (cmd === '/removecut' || cmd === '/delcut') {
+    const target = parts.slice(1).join(' ').trim();
+    const match = await findProduct(target);
+    if (!match) {
+      await reply(`Cut "${target}" not found. Send \`/cuts\` to see cut IDs.`);
+      return true;
+    }
+    if (Object.prototype.hasOwnProperty.call(DEFAULT_PRODUCTS, match.id)) {
+      await db.collection('products').updateOne({ _id: match.id }, { $set: { active: false, deleted: true, updatedAt: Date.now() } }, { upsert: true });
+    } else {
+      await db.collection('products').deleteOne({ _id: match.id });
+    }
+    await reply(`Removed cut: *${match.name}* (\`${match.id}\`).`);
+    return true;
+  }
+
+  if (cmd === '/slots' || cmd === '/addslot' || cmd === '/removeslot') {
+    const site = await loadSite();
+    const slots = [...(site.slots || DEFAULT_SITE.slots)];
+    if (cmd === '/slots') {
+      await reply(`*Delivery Slots*\n${slots.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n\nUse \`/addslot <text>\` or \`/removeslot <#>\``);
+      return true;
+    }
+    if (cmd === '/addslot') {
+      const slot = parts.slice(1).join(' ').trim().slice(0, 60);
+      if (!slot) { await reply('Usage: `/addslot Sunday 4 – 6 PM`'); return true; }
+      slots.push(slot);
+      await db.collection('settings').updateOne({ _id: 'site' }, { $set: { slots } }, { upsert: true });
+      await reply(`Slot added:\n${slots.map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
+      return true;
+    }
+    const idx = Number(parts[1]) - 1;
+    if (!Number.isInteger(idx) || idx < 0 || idx >= slots.length) {
+      await reply(`Reply with slot number 1–${slots.length}. Send \`/slots\` to view.`);
+      return true;
+    }
+    const removed = slots.splice(idx, 1)[0];
+    await db.collection('settings').updateOne({ _id: 'site' }, { $set: { slots } }, { upsert: true });
+    await reply(`Removed slot: *${removed}*`);
+    return true;
+  }
+
+  if (cmd === '/orders') {
+    const wk = nextSundayIst();
+    const orders = await db.collection('orders').find({ weekend: wk, status: { $ne: 'cancelled' } }).toArray();
+    const totalKg = orders.reduce((s, o) => s + (Number(o.weightKg) || 0), 0);
+    const totalRs = orders.reduce((s, o) => s + (Number(o.total) || 0), 0);
+    await reply(`*Orders for ${wk}*\n• Orders: *${orders.length}*\n• Total weight: *${Math.round(totalKg * 100) / 100} kg*\n• Total value: *₹${totalRs}*`);
     return true;
   }
 
