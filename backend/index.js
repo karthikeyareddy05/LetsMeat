@@ -615,6 +615,11 @@ async function autoReplyTo(message) {
     await recordBot(sent?.messages?.[0]?.id, body, botState);
   };
 
+  if (/^(stop|stop chat|end|bye|unsubscribe)$/i.test(lower)) {
+    await sendText("Chat stopped. Have a great day!", null, { handover: true });
+    return;
+  }
+
   if (/^(human|agent|help|support|talk to human|call)$/i.test(lower)) {
     await sendText("Connected you to our team — someone will reply shortly.", null, { handover: true });
     return;
