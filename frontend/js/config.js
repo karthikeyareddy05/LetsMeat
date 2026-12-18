@@ -12,6 +12,9 @@ window.LM_CONFIG = {
   // The only account allowed into /admin
   adminEmail: "karthiknandireddy1@gmail.com",
 
+  // Official WhatsApp Business number (country code + number, digits only). Every "Order" button opens this chat.
+  whatsappNumber: "918374563339",
+
   // Express + MongoDB backend API base URL.
   mongo: { apiBase: "/api" },
 };

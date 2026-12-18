@@ -5,14 +5,16 @@
   const { esc, rs, kg, toast, modal, ask, askFields } = window.LM_UI;
   const app = () => $('#app');
   const STATUSES = ['paid','confirmed','out_for_delivery','delivered','cancelled'];
+  // Per-order dropdown and filter also offer 'pending_payment'. STATUSES stays unchanged because the bulk-update list uses STATUSES.slice(1,4).
+  const ORDER_STATUSES = ['pending_payment', ...STATUSES];
   const TABS = [
-    ['dashboard','◎','Dashboard'],['content','✦','Website content'],['orders','▤','Orders'],['community','◉','Community buying'],['products','◆','Cuts & prices'],
+    ['dashboard','◎','Dashboard'],['whatsapp','☎','WhatsApp inbox'],['content','✦','Website content'],['orders','▤','Orders'],['community','◉','Community buying'],['products','◆','Cuts & prices'],
     ['societies','▦','Societies'],['requests','✉','Community requests'],['customers','☺','Customers & wallet'],['blog','✎','Blog'],['settings','⚙','Site settings'],['security','🔒','Password']
   ];
   const ago = t => new Date(t).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
   const csv = (rows, name) => {
     const s = rows.map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\n');
-    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([s],{type:'text/csv'})); a.download=name; a.click();
+    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['\ufeff'+s],{type:'text/csv;charset=utf-8'})); a.download=name; a.click();
   };
 
   async function login(){
@@ -44,20 +46,122 @@
   /* ---------- Dashboard ---------- */
   async function dashboard(){
     const {site, community} = await LM.settings(); const wk = LM.weekendKey(site);
-    const [orders, socs, reqs, users] = await Promise.all([Store.list('orders'), LM.societies(), Store.list('requests'), Store.list('users')]);
+    const [orders, socs, reqs, users, convs] = await Promise.all([Store.list('orders'), LM.societies(), Store.list('requests'), Store.list('users'), Store.list('whatsappConversations').catch(()=>[])]);
     const wo = orders.filter(o=>o.weekend===wk && o.status!=='cancelled');
-    const kgT = wo.reduce((s,o)=>s+Number(o.weightKg),0), rev = wo.reduce((s,o)=>s+Number(o.total)+Number(o.walletUsed||0),0);
+    const kgT = wo.reduce((s,o)=>s+Number(o.weightKg),0), unpaid = wo.filter(o=>o.status==='pending_payment'), rev = wo.filter(o=>o.status!=='pending_payment').reduce((s,o)=>s+Number(o.total)+Number(o.walletUsed||0),0);
     const bySoc = {}; wo.forEach(o=>{ const b=bySoc[o.societyKey]=bySoc[o.societyKey]||{name:o.societyName,kg:0,n:0}; b.kg+=Number(o.weightKg); b.n++ });
     const byCut = {}; wo.forEach(o=>{ byCut[o.productName]=(byCut[o.productName]||0)+Number(o.weightKg) });
     const rows = Object.entries(bySoc).map(([k,v])=>({k,...v,t:LM.targetFor(socs.byKey[k]||{},community)})).sort((a,b)=>b.kg-a.kg);
     return `<h2>Dashboard</h2><p class="sub">Delivery Sunday <b>${esc(LM.fmtSunday(wk))}</b> · orders close ${LM.nextCutoff(site).toLocaleString('en-IN',{weekday:'short',hour:'numeric',minute:'2-digit'})}</p>
-      <div class="kpis"><div class="kpi"><span>Orders this weekend</span><b>${wo.length}</b></div><div class="kpi"><span>Mutton to procure</span><b>${kg(kgT)}</b></div>
+      <div class="kpis"><div class="kpi"><span>Orders this weekend</span><b>${wo.length}</b>${unpaid.length?`<small class="muted">${unpaid.length} awaiting payment</small>`:''}</div><div class="kpi"><span>Mutton to procure</span><b>${kg(kgT)}</b></div>
         <div class="kpi"><span>Revenue (gross)</span><b>${rs(rev)}</b></div><div class="kpi"><span>Customers</span><b>${users.length}</b></div></div>
       <div class="panel"><h3>Procurement sheet — by cut</h3>${Object.keys(byCut).length?`<table class="tbl"><tr><th>Cut</th><th>Total weight</th></tr>${Object.entries(byCut).map(([n,w])=>`<tr><td>${esc(n)}</td><td>${kg(w)}</td></tr>`).join('')}</table>`:'<p class="muted">No orders yet for this Sunday.</p>'}</div>
       <div class="panel"><h3>Community targets this weekend</h3>${rows.length?`<table class="tbl"><tr><th>Community</th><th>Orders</th><th>Kg / target</th><th>Progress</th></tr>
         ${rows.map(r=>{const pct=Math.min(100,Math.round(r.kg/r.t.targetKg*100));return `<tr><td>${esc(r.name)}</td><td>${r.n}</td><td>${kg(r.kg)} / ${r.t.targetKg} kg</td><td style="min-width:180px"><div class="bar" style="background:#EEE5D6;margin:4px 0"><i style="width:${pct}%"></i></div><small>${pct}%${pct>=100?' · target hit ✓':''}</small></td></tr>`}).join('')}</table>`:'<p class="muted">No community orders yet.</p>'}
         <a class="btn btn-dark btn-sm mt1" href="#/admin/community">Settle weekend & credit wallets →</a></div>
+      <div class="panel"><h3>WhatsApp inbox</h3>${convs.reduce((s,x)=>s+(x.unread||0),0)} unread messages in ${convs.length} conversations · <a href="#/admin/whatsapp">open inbox</a></div>
       <div class="panel"><h3>New community requests</h3>${reqs.filter(r=>r.status==='new').length} waiting · <a href="#/admin/requests">review</a></div>`;
+  }
+
+  /* ---------- WhatsApp helpers ---------- */
+  const SOURCE_LABEL = { whatsapp:'WhatsApp', website:'Website', phone:'Phone', other:'Other' };
+  const srcBadge = o => `<span class="badge">${esc(SOURCE_LABEL[o.source]||'Website')}</span>`;
+  const payStatus = o => (o.payment && o.payment.status) || (o.status==='pending_payment' ? 'pending' : 'paid');
+  const PAY_STATUSES = ['pending','paid','cod'];
+  const nextSunday = () => { const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()+((7-d.getDay())%7||7)); return LM.ymd(d) };
+
+  // Form for recording a CONFIRMED order (after confirming it with the customer on WhatsApp). The server sets the price.
+  async function addOrderModal(pre={}){
+    const prods = await LM.products(true);
+    let picked = null;
+    const p = window.LM_UI.modal(`<h3>Add confirmed order</h3><p class="small muted mt0">Record an order you have confirmed with the customer. The price comes from Cuts &amp; prices unless you override it.</p>
+      <form id="aof" class="mt2">
+        <div class="grid2"><div class="fg"><label class="l">Customer phone (10 digits)</label><input class="inp" name="phone" inputmode="numeric" required value="${esc(pre.phone||'')}"></div>
+          <div class="fg"><label class="l">Customer name</label><input class="inp" name="name" required value="${esc(pre.name||'')}"></div></div>
+        <div class="fg"><label class="l">Apartment / community</label><div id="aocomm"></div></div>
+        <div class="grid2"><div class="fg"><label class="l">Flat / door no.</label><input class="inp" name="flat" value="${esc(pre.flat||'')}"></div>
+          <div class="fg"><label class="l">Delivery date</label><input class="inp" name="weekend" type="date" required value="${esc(nextSunday())}"></div></div>
+        <div class="grid2"><div class="fg"><label class="l">Cut</label><select class="inp" name="productId">${prods.map(x=>`<option value="${esc(x.id)}" data-price="${esc(x.price)}">${esc(x.name)} — ${rs(x.price)}/kg</option>`).join('')}</select></div>
+          <div class="fg"><label class="l">Weight (kg)</label><input class="inp" name="weightKg" type="number" min="0.25" max="100" step="0.25" required value="1"></div></div>
+        <div class="grid2"><div class="fg"><label class="l">Price per kg (leave to use list price)</label><input class="inp" name="pricePerKg" type="number" min="1" step="1" placeholder="list price"></div>
+          <div class="fg"><label class="l">Payment</label><select class="inp" name="paymentStatus"><option value="pending">Pending</option><option value="paid">Paid</option><option value="cod">Cash on delivery</option></select></div></div>
+        <div class="fg"><label class="l">Delivery slot / notes (optional)</label><input class="inp" name="notes" placeholder="e.g. Sunday 8–9 AM, no bones"></div>
+        <p class="err hide" id="aoerr"></p>
+        <div class="flex"><button class="btn btn-dark" id="aosave">Save order</button><button type="button" class="btn btn-line" id="aono">Cancel</button></div>
+      </form>`);
+    const bg = window.LM_UI.modal.last;
+    await window.LM_mountPicker($('#aocomm',bg), { placeholder:'Search the apartment / community', onPick:s=>{ picked=s } });
+    $('#aono',bg).onclick = ()=>bg._resolve(null);
+    $('#aof',bg).onsubmit = async e=>{
+      e.preventDefault(); const f=new FormData(e.target); const err=$('#aoerr',bg); err.classList.add('hide');
+      if(!picked){ err.textContent='Pick the community from the list.'; err.classList.remove('hide'); return }
+      const btn=$('#aosave',bg); btn.disabled=true;
+      try{
+        const o = await Store.adminCreateOrder({ phone:f.get('phone'), name:f.get('name'), flat:f.get('flat'), societyKey:picked.key, weekend:f.get('weekend'), productId:f.get('productId'),
+          weightKg:Number(f.get('weightKg')), pricePerKg:f.get('pricePerKg'), paymentStatus:f.get('paymentStatus'), notes:f.get('notes'), source:'whatsapp' });
+        bg._resolve(o);
+      }catch(ex){ err.textContent=ex.message; err.classList.remove('hide'); btn.disabled=false }
+    };
+    const created = await p;
+    if(created){ toast(`Order ${created.id.slice(-6).toUpperCase()} saved`); window.LM_route() }
+  }
+
+  // Community-wise Sunday packing report: per community, totals by cut, then every customer line.
+  function packingReport(list, wk){
+    const live = list.filter(o=>o.status!=='cancelled');
+    const byComm = {}; live.forEach(o=>{ (byComm[o.societyName||'(no community)'] = byComm[o.societyName||'(no community)'] || []).push(o) });
+    const rows = [[`Let's Meat packing report`, wk==='all'?'All Sundays':LM.fmtSunday(wk)], []];
+    const tot = {}; let totKg = 0;
+    Object.keys(byComm).sort((a,b)=>a.localeCompare(b)).forEach(name=>{
+      const L = byComm[name]; const kgSum = L.reduce((s,o)=>s+Number(o.weightKg),0); totKg += kgSum;
+      rows.push([`COMMUNITY: ${name}`, `${L.length} orders`, `${kgSum} kg`]);
+      const byCut = {}; L.forEach(o=>{ byCut[o.productName]=(byCut[o.productName]||0)+Number(o.weightKg); tot[o.productName]=(tot[o.productName]||0)+Number(o.weightKg) });
+      Object.entries(byCut).forEach(([c,k])=>rows.push(['', 'Total '+c, `${k} kg`]));
+      rows.push(['Flat','Customer','Phone','Cut','Kg','Slot / notes','Payment','Status','Order #']);
+      L.sort((a,b)=>String(a.flat).localeCompare(String(b.flat),undefined,{numeric:true})).forEach(o=>rows.push([o.flat,o.name,o.phone,o.productName,o.weightKg,[o.slot,o.notes].filter(Boolean).join(' · '),payStatus(o),o.status,o.id.slice(-6).toUpperCase()]));
+      rows.push([]);
+    });
+    rows.push(['PROCUREMENT TOTAL', `${totKg} kg`]); Object.entries(tot).forEach(([c,k])=>rows.push(['', c, `${k} kg`]));
+    csv(rows, `packing-report-${wk}.csv`);
+  }
+
+  /* ---------- WhatsApp inbox ---------- */
+  async function whatsapp(q){
+    const c = (q.get('c')||'').replace(/\D/g,''); const term=(q.get('q')||'').toLowerCase();
+    const convs = (await Store.list('whatsappConversations')).sort((a,b)=>(b.lastMessageAt||0)-(a.lastMessageAt||0));
+    const list = convs.filter(x=>!term||[x.name,x.phone,x.lastMessagePreview].join(' ').toLowerCase().includes(term));
+    setTimeout(()=>{ const sq=$('#waq'); if(sq) sq.onkeydown=e=>{ if(e.key==='Enter') location.hash='#/admin/whatsapp?'+new URLSearchParams({q:sq.value,...(c?{c}:{})}) } });
+    let thread = '';
+    if(c){
+      const conv = convs.find(x=>x.id===c) || {id:c, phone:c};
+      const [msgs, user] = await Promise.all([Store.where('whatsappMessages','phone',c), Store.get('users','p_'+c).catch(()=>null)]);
+      msgs.sort((a,b)=>(a.receivedAt||0)-(b.receivedAt||0));
+      if(conv.unread) Store.set('whatsappConversations', c, {unread:0}).catch(()=>{});
+      const who = (user&&user.name) || conv.name || (user&&user.waProfileName) || '+'+c;
+      setTimeout(()=>{
+        const h=$('#wahand'); if(h) h.onclick=async()=>{ await Store.set('whatsappConversations', c, {handover:!conv.handover}); toast(conv.handover?'Automation allowed again':'Automatic replies paused for this customer'); window.LM_route() };
+        const o=$('#waorder'); if(o) o.onclick=()=>addOrderModal({phone:/^\d{10,15}$/.test(c)?c.slice(-10):'', name:(user&&user.name)||conv.name||(user&&user.waProfileName)||'', flat:(user&&user.flat)||''});
+        const box=$('#wathread'); if(box) box.scrollTop=box.scrollHeight;
+      });
+      thread = `<div class="panel" style="flex:1;min-width:300px">
+        <div class="flex" style="justify-content:space-between;align-items:center"><div><h3 style="margin:0">${esc(who)}</h3><small class="muted">${/^\d{10,15}$/.test(c)?'+'+esc(c):'phone hidden'}${user&&user.societyName?' · '+esc(user.societyName):''}${user&&user.flat?' · '+esc(user.flat):''}</small></div>
+          <div class="flex">${/^\d{10,15}$/.test(c)?`<a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="https://wa.me/${esc(c)}">${window.LM_waIcon?window.LM_waIcon(16):''}<span>Reply in WhatsApp</span></a>`:'<span class="small" style="color:var(--maroon)">This customer\'s phone number is hidden (WhatsApp username). Reply from the WhatsApp Business app and ask for their number before recording an order.</span>'}
+            <button class="btn btn-dark btn-sm" id="waorder">＋ Add confirmed order</button>
+            <button class="btn btn-line btn-sm" id="wahand">${conv.handover?'Resume automation':'Pause auto-replies'}</button></div></div>
+        ${conv.handover?'<p class="small" style="color:var(--maroon)">Human handover is on: no automatic replies are sent to this customer.</p>':''}
+        <div id="wathread" style="max-height:460px;overflow:auto;background:#F6EFE3;border-radius:14px;padding:14px;margin-top:12px;display:flex;flex-direction:column;gap:8px">
+          ${msgs.map(m=>`<div style="align-self:${m.direction==='out'?'flex-end':'flex-start'};max-width:78%;background:${m.direction==='out'?'#DCF8C6':'#fff'};border-radius:12px;padding:8px 12px;box-shadow:0 1px 2px rgba(0,0,0,.08)"><div style="white-space:pre-wrap;word-break:break-word">${esc(m.text||'['+m.type+']')}</div><small class="muted">${m.direction==='out'?'You (Business app) · ':''}${ago(m.receivedAt)}</small></div>`).join('') || '<p class="muted">No messages stored yet.</p>'}
+        </div>
+        <p class="small muted mt1">Replies are sent from your WhatsApp Business app (tap “Reply in WhatsApp”). Messages you send there appear here once Meta Coexistence is connected.</p></div>`;
+    }
+    return `<h2>WhatsApp inbox</h2><p class="sub">${convs.length} conversations · ${convs.reduce((s,x)=>s+(x.unread||0),0)} unread. Opening a chat does not create an order; use “Add confirmed order” once you have confirmed it.</p>
+      <div class="flex" style="align-items:flex-start;gap:16px;flex-wrap:wrap">
+        <div class="panel" style="width:340px;max-width:100%"><div class="toolbar"><input class="inp" id="waq" placeholder="Search (Enter)" value="${esc(term)}"></div>
+          ${list.map(x=>`<a href="#/admin/whatsapp?c=${esc(x.id)}" style="display:block;padding:10px 6px;border-bottom:1px solid var(--line);text-decoration:none;color:inherit;${x.id===c?'background:#FFF6E6;':''}">
+            <div class="flex" style="justify-content:space-between"><b>${esc(x.name||'+'+x.id)}</b>${x.unread?`<span class="badge" style="background:#25D366;color:#0B3B1F">${x.unread}</span>`:''}</div>
+            <small class="muted">${esc(x.lastMessagePreview||'')}</small><br><small class="muted">${x.lastMessageAt?ago(x.lastMessageAt):''}${x.handover?' · handover':''}</small></a>`).join('') || '<p class="muted">No conversations yet. They appear here when customers message your WhatsApp number and the Meta webhook is connected.</p>'}</div>
+        ${thread || '<div class="panel" style="flex:1;min-width:280px"><p class="muted">Select a conversation.</p></div>'}
+      </div>`;
   }
 
   /* ---------- Orders ---------- */
@@ -69,25 +173,31 @@
     setTimeout(()=>{
       const upd=()=>{ const p=new URLSearchParams({w:$('#fw').value,s:$('#fs').value,q:$('#fq').value}); location.hash='#/admin/orders?'+p };
       $('#fw').onchange=upd; $('#fs').onchange=upd; $('#fq').onkeydown=e=>{ if(e.key==='Enter') upd() };
-      $('#exp').onclick=()=>csv([['Order','Sunday','Slot','Name','Phone','Email','Community','Flat','Cut','Kg','Price/kg','Subtotal','Wallet used','Paid','Status','Community credit','Placed']]
-        .concat(list.map(o=>[o.id,o.weekend,o.slot,o.name,o.phone,o.email,o.societyName,o.flat,o.productName,o.weightKg,o.pricePerKg,o.subtotal,o.walletUsed,o.total,o.status,o.communityCredit||0,new Date(o.createdAt).toISOString()])), `orders-${wk}.csv`);
+      $('#exp').onclick=()=>csv([['Order','Sunday','Slot','Name','Phone','Email','Community','Flat','Cut','Kg','Price/kg','Subtotal','Wallet used','Amount','Status','Community credit','Placed','Source','Payment status','Notes']]
+        .concat(list.map(o=>[o.id,o.weekend,o.slot,o.name,o.phone,o.email,o.societyName,o.flat,o.productName,o.weightKg,o.pricePerKg,o.subtotal,o.walletUsed,o.total,o.status,o.communityCredit||0,new Date(o.createdAt).toISOString(),o.source||'website',payStatus(o),o.notes||''])), `orders-${wk}.csv`);
       $$('[data-st]').forEach(s=>s.onchange=async()=>{ await Store.set('orders',s.dataset.st,{status:s.value}); toast('Status updated') });
-      $('#bulk').onclick=async()=>{ const v=$('#bulkst').value; for(const o of list) if(o.status!=='cancelled') await Store.set('orders',o.id,{status:v}); toast(`${list.length} orders → ${v}`); window.LM_route() };
+      $$('[data-pay]').forEach(s=>s.onchange=async()=>{ const o=all.find(x=>x.id===s.dataset.pay); await Store.set('orders',o.id,{payment:{...(o.payment||{}),status:s.value}}); o.payment={...(o.payment||{}),status:s.value}; toast('Payment status updated') });
+      $('#addord').onclick=()=>addOrderModal();
+      $('#pack').onclick=()=>packingReport(list, wk);
+      $('#bulk').onclick=async()=>{ const v=$('#bulkst').value; for(const o of list) if(o.status!=='cancelled' && o.status!=='pending_payment') await Store.set('orders',o.id,{status:v}); toast(`${list.length} orders → ${v}`); window.LM_route() };
     });
     return `<h2>Orders</h2><p class="sub">${list.length} orders · ${kg(list.reduce((s,o)=>s+Number(o.weightKg),0))}</p>
       <div class="panel"><div class="toolbar">
         <select class="inp" id="fw"><option value="all">All Sundays</option>${weeks.map(w=>`<option value="${w}" ${w===wk?'selected':''}>${LM.fmtSunday(w)}${w===cur?' (upcoming)':''}</option>`).join('')}</select>
-        <select class="inp" id="fs"><option value="">All statuses</option>${STATUSES.map(s=>`<option ${s===st?'selected':''}>${s}</option>`).join('')}</select>
+        <select class="inp" id="fs"><option value="">All statuses</option>${ORDER_STATUSES.map(s=>`<option ${s===st?'selected':''}>${s}</option>`).join('')}</select>
         <input class="inp" id="fq" placeholder="Search name, phone, community… (Enter)" value="${esc(term)}">
-        <button class="btn btn-line btn-sm" id="exp">Export CSV</button></div>
+        <button class="btn btn-line btn-sm" id="exp">Export CSV</button>
+        <button class="btn btn-line btn-sm" id="pack" title="Totals by community and cut, plus every customer line">Community packing report</button>
+        <button class="btn btn-dark btn-sm" id="addord">＋ Add confirmed order</button></div>
         <div class="toolbar"><span class="small muted">Mark all shown as</span><select class="inp" id="bulkst">${STATUSES.slice(1,4).map(s=>`<option>${s}</option>`).join('')}</select><button class="btn btn-dark btn-sm" id="bulk">Apply</button></div>
-        <table class="tbl"><tr><th>#</th><th>Customer</th><th>Community / flat</th><th>Order</th><th>Paid</th><th>Status</th></tr>
-        ${list.map(o=>`<tr><td><b>${esc(o.id.slice(-6).toUpperCase())}</b><br><small class="muted">${ago(o.createdAt)}</small></td>
+        <table class="tbl"><tr><th>#</th><th>Customer</th><th>Community / flat</th><th>Order</th><th>Amount</th><th>Payment</th><th>Status</th></tr>
+        ${list.map(o=>`<tr><td><b>${esc(o.id.slice(-6).toUpperCase())}</b> ${srcBadge(o)}<br><small class="muted">${ago(o.createdAt)}</small></td>
           <td>${esc(o.name)}<br><small><a href="https://wa.me/91${esc(String(o.phone).replace(/\D/g,'').slice(-10))}" target="_blank">${esc(o.phone)}</a></small></td>
           <td>${esc(o.societyName)}<br><small class="muted">${esc(o.flat)}</small></td>
           <td>${esc(o.productName)} · ${kg(o.weightKg)}<br><small class="muted">${esc(o.slot)}</small></td>
           <td>${rs(o.total)}${o.walletUsed?`<br><small class="muted">+${rs(o.walletUsed)} wallet</small>`:''}${o.communityCredit?`<br><small style="color:var(--ok)">credited ${rs(o.communityCredit)}</small>`:''}</td>
-          <td><select class="inp" data-st="${esc(o.id)}" style="padding:6px 10px">${STATUSES.map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No orders.</td></tr>'}</table></div>`;
+          <td><select class="inp" data-pay="${esc(o.id)}" style="padding:6px 10px">${PAY_STATUSES.map(s=>`<option ${s===payStatus(o)?'selected':''}>${s}</option>`).join('')}</select></td>
+          <td><select class="inp" data-st="${esc(o.id)}" style="padding:6px 10px">${ORDER_STATUSES.map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No orders.</td></tr>'}</table></div>`;
   }
 
   /* ---------- Community buying ---------- */
@@ -229,7 +339,7 @@
     return `<h2>Customers & wallet</h2><p class="sub">${list.length} customers · total wallet balance ${rs(list.reduce((s,u)=>s+(Number(u.wallet)||0),0))}</p>
       <div class="panel"><div class="toolbar"><input class="inp" id="cq" placeholder="Search (Enter)" value="${esc(term)}"><button class="btn btn-line btn-sm" id="cexp">Export CSV</button></div>
       <table class="tbl"><tr><th>Name</th><th>Contact</th><th>Community</th><th>Wallet</th><th></th></tr>
-      ${list.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}<br><small>${esc(u.phone)}</small></td><td>${esc(u.societyName)}<br><small class="muted">${esc(u.flat)}</small></td><td>${rs(u.wallet)}</td><td><button class="link" data-adj="${esc(u.id)}">adjust</button></td></tr>`).join('')||'<tr><td colspan=5 class="muted">No customers yet.</td></tr>'}</table></div>`;
+      ${list.map(u=>`<tr><td>${esc(u.name||u.waProfileName||'')}${u.source==='whatsapp'?' <span class="badge">WhatsApp</span>':''}</td><td>${esc(u.email)}<br><small>${esc(u.phone)}</small></td><td>${esc(u.societyName)}<br><small class="muted">${esc(u.flat)}</small></td><td>${rs(u.wallet)}</td><td><button class="link" data-adj="${esc(u.id)}">adjust</button></td></tr>`).join('')||'<tr><td colspan=5 class="muted">No customers yet.</td></tr>'}</table></div>`;
   }
 
   /* ---------- Blog ---------- */
@@ -309,8 +419,7 @@
     const {site}=await LM.settings();
     setTimeout(()=>{
       $('#sform').onsubmit=async e=>{ e.preventDefault(); const f=new FormData(e.target);
-        const wa=f.get('whatsapp').replace(/\D/g,''); if(wa.length<12) return toast('WhatsApp number must include 91 + 10 digits');
-        await Store.set('settings','site',{ whatsapp:wa, openDay:+f.get('openDay'), openHour:+f.get('openHour'), cutoffDay:+f.get('cutoffDay'), cutoffHour:+f.get('cutoffHour'), ordersOpen:f.get('ordersOpen')==='on' }); toast('Settings saved') };
+        await Store.set('settings','site',{ openDay:+f.get('openDay'), openHour:+f.get('openHour'), cutoffDay:+f.get('cutoffDay'), cutoffHour:+f.get('cutoffHour'), ordersOpen:f.get('ordersOpen')==='on' }); toast('Settings saved') };
       const r=$('#reset'); r&&(r.onclick=async()=>{ if(await ask('Erase ALL demo data in this browser?','Erase')){ await Store.resetDemo(); location.reload() } });
     });
     const days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
@@ -319,12 +428,13 @@
       <form class="panel" id="sform">
         <label class="switch"><input type="checkbox" name="ordersOpen" ${site.ordersOpen!==false?'checked':''}> Accepting orders</label>
         <h3 class="mt2">Order window</h3>
+        <p class="small muted mt0">Ordering is now run manually over WhatsApp. These times are no longer shown on the website and nothing is blocked automatically.</p>
         <div class="grid2"><div class="fg"><label class="l">Orders open on</label><select class="inp" name="openDay">${opt(site.openDay??5)}</select></div>
           <div class="fg"><label class="l">Opening hour (0–23)</label><input class="inp" name="openHour" type="number" min="0" max="23" value="${site.openHour??6}"></div>
           <div class="fg"><label class="l">Orders close on</label><select class="inp" name="cutoffDay">${opt(site.cutoffDay)}</select></div>
           <div class="fg"><label class="l">Closing hour (0–23)</label><input class="inp" name="cutoffHour" type="number" min="0" max="23" value="${site.cutoffHour}"></div></div>
         <h3 class="mt2">WhatsApp</h3>
-        <div class="fg"><label class="l">Business WhatsApp number (91 + 10 digits)</label><input class="inp" name="whatsapp" value="${esc(site.whatsapp)}" placeholder="919876543210"><p class="help">Used by every "Order on WhatsApp" button.${site.whatsapp==='919000000000'?' <b style="color:var(--err)">Still the placeholder — set your real number.</b>':''}</p></div>
+        <div class="fg"><label class="l">Business WhatsApp number (91 + 10 digits)</label><input class="inp" value="${esc(CFG.whatsappNumber)}" readonly><p class="help">Official number used by every "Order on WhatsApp" button. It is set in <code>frontend/js/config.js</code>.</p></div>
         <button class="btn btn-dark">Save settings</button></form>
       ${Store.mode==='demo'?`<div class="panel"><h3>Demo data</h3><p class="small muted">Wipes orders, customers and settings stored in this browser.</p><button class="btn btn-line btn-sm" id="reset">Reset demo data</button></div>`:''}`;
   }
@@ -339,7 +449,7 @@
       <div class="fg"><label class="l">Repeat new password</label><input class="inp" name="n2" type="password" required></div><button class="btn btn-dark">Change password</button></form>`;
   }
 
-  const VIEWS={dashboard,content,orders,community,products,societies,requests,customers,blog,settings,security};
+  const VIEWS={dashboard,whatsapp,content,orders,community,products,societies,requests,customers,blog,settings,security};
   window.LM_Admin = { async render(tab,q){
     if(!Store.isAdmin()) return login();
     const v=VIEWS[tab]||dashboard; layout(tab,'<p class="muted">Loading…</p>');

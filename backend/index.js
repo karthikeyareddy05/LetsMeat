@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -69,15 +71,23 @@ app.use((req, res, next) => {
   next();
 });
 
-/* ---------------- WhatsApp Cloud API Webhook ----------------
+/* ---------------- WhatsApp Cloud API ----------------
    Meta webhook routes are registered before express.json() so the raw
    request body remains available for signature verification.
 */
-const whatsappVerifyToken = process.env.WHATSAPP_VERIFY_TOKEN || '';
-const metaAppSecret = process.env.META_APP_SECRET || '';
-const whatsappAccessToken = process.env.WHATSAPP_ACCESS_TOKEN || '';
-const whatsappPhoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
+const whatsappVerifyToken = (process.env.WHATSAPP_VERIFY_TOKEN || '').trim();
+const metaAppSecret = (process.env.META_APP_SECRET || '').trim();
+const whatsappAccessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
+const whatsappPhoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
 const whatsappGraphVersion = process.env.WHATSAPP_GRAPH_VERSION || 'v22.0';
+const whatsappConfigured = Boolean(whatsappAccessToken && whatsappPhoneNumberId);
+// Authentication template used for customer login codes (must be approved in Meta WhatsApp Manager).
+const otpTemplateName = (process.env.WHATSAPP_OTP_TEMPLATE || 'login_otp').trim();
+const otpTemplateLang = (process.env.WHATSAPP_OTP_TEMPLATE_LANG || 'en').trim();
+// Auto-replies are OFF unless explicitly enabled, so they cannot talk over manual conversations.
+const autoReplyEnabled = (process.env.WHATSAPP_AUTOREPLY || '').trim().toLowerCase() === 'on';
+const autoReplyCooldownMs = Math.max(1, Number(process.env.WHATSAPP_AUTOREPLY_COOLDOWN_MIN) || 360) * 60_000;
+const MAX_INBOUND_AGE_MS = 10 * 60_000; // never auto-reply to old messages (e.g. backlog after downtime)
 
 app.get('/api/webhooks/whatsapp', (req, res) => {
   const mode = req.query['hub.mode'];
@@ -86,22 +96,201 @@ app.get('/api/webhooks/whatsapp', (req, res) => {
   if (mode === 'subscribe' && whatsappVerifyToken && token === whatsappVerifyToken) {
     return res.status(200).type('text/plain').send(String(challenge || ''));
   }
+  if (!whatsappVerifyToken) console.error('WhatsApp webhook verification failed: WHATSAPP_VERIFY_TOKEN is not set.');
+  else console.warn('WhatsApp webhook verification failed: mode/token mismatch.');
   return res.sendStatus(403);
 });
 
-async function sendWhatsAppText(to, body) {
-  if (!whatsappAccessToken || !whatsappPhoneNumberId) {
-    console.warn('WhatsApp reply skipped: Cloud API credentials are not configured.');
-    return null;
-  }
-  const response = await fetch('https:' + '/' + '/' + 'graph.facebook.com/' + whatsappGraphVersion + '/' + whatsappPhoneNumberId + '/messages', {
+async function graphSend(payload) {
+  if (!whatsappConfigured) throw new Error('WhatsApp Cloud API credentials are not configured.');
+  const url = `https://graph.facebook.com/${whatsappGraphVersion}/${whatsappPhoneNumberId}/messages`;
+  const response = await fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${whatsappAccessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { body } }),
+    body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', ...payload }),
+    signal: AbortSignal.timeout(10_000),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(`WhatsApp API error (${response.status}): ${JSON.stringify(data)}`);
+  if (!response.ok) {
+    // Log Meta's error code/message only; never log tokens or message bodies.
+    throw new Error(`WhatsApp API error (${response.status}): ${data?.error?.code ?? ''} ${data?.error?.message ?? ''}`.trim());
+  }
   return data;
+}
+
+const sendWhatsAppText = (to, body) => graphSend({ to, type: 'text', text: { body } });
+
+// Sends a login code with an approved WhatsApp *authentication* template (copy-code button).
+const sendWhatsAppOtp = (to, code) => graphSend({
+  to,
+  type: 'template',
+  template: {
+    name: otpTemplateName,
+    language: { code: otpTemplateLang },
+    components: [
+      { type: 'body', parameters: [{ type: 'text', text: code }] },
+      { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] },
+    ],
+  },
+});
+
+// Claims the right to auto-reply to this number. Returns false if a human has taken over,
+// or if we already auto-replied within the cooldown window.
+async function claimAutoReply(from) {
+  const now = Date.now();
+  try {
+    const r = await db.collection('whatsappConversations').updateOne(
+      { _id: from, handover: { $ne: true }, $or: [{ lastAutoReplyAt: { $exists: false } }, { lastAutoReplyAt: { $lt: now - autoReplyCooldownMs } }] },
+      { $set: { lastAutoReplyAt: now } },
+      { upsert: true }
+    );
+    return Boolean(r.upsertedCount || r.modifiedCount);
+  } catch (err) {
+    if (err?.code === 11000) return false; // conversation exists but is on handover or in cooldown
+    throw err;
+  }
+}
+
+/* ---- Customers and conversations (shared MongoDB collections: users, whatsappConversations, whatsappMessages) ---- */
+const HUMAN_ACTIVE_MS = 24 * 3600_000; // no auto-reply for 24h after a person answered from the Business app
+const digitsOnly = (v) => String(v || '').replace(/\D/g, '');
+// Same id scheme as the website's phone login (p_91 + 10 digits), so one person is one customer record.
+const customerUid = (waId) => 'p_' + digitsOnly(waId);
+const prettyPhone = (waId) => { const d = digitsOnly(waId); return /^91\d{10}$/.test(d) ? '+91 ' + d.slice(2) : '+' + d; };
+
+function previewOf(m) {
+  let t = '';
+  if (m.type === 'text') t = m.text?.body || '';
+  else if (m.type === 'button') t = m.button?.text || '';
+  else if (m.type === 'interactive') t = m.interactive?.button_reply?.title || m.interactive?.list_reply?.title || '';
+  else if (['image', 'video', 'document', 'audio'].includes(m.type)) t = m[m.type]?.caption || `[${m.type}]`;
+  else if (m.type === 'location') t = '[location]';
+  else t = `[${m.type || 'message'}]`;
+  return String(t).slice(0, 500);
+}
+
+// Who is this? Meta may omit the phone number for users who have a WhatsApp username; then only the
+// business-scoped user id (BSUID) is available. Conversation id = phone digits, or "b_<bsuid>" without a phone.
+const bsuidOf = (m) => String(m?.from_user_id || m?.user_id || '');
+const convIdFor = (phone, bsuid) => phone || (bsuid ? 'b_' + bsuid : '');
+
+// Creates the customer on first contact. Never overwrites an existing customer's name, wallet or address.
+async function upsertCustomer({ phone, bsuid, profileName }) {
+  const uid = phone ? customerUid(phone) : 'b_' + bsuid;
+  await db.collection('users').updateOne(
+    { _id: uid },
+    {
+      $setOnInsert: { createdAt: Date.now(), source: 'whatsapp', phone: phone ? prettyPhone(phone) : '' },
+      $set: { ...(phone ? { waId: phone } : {}), ...(bsuid ? { bsuid } : {}), lastWhatsappAt: Date.now(), ...(profileName ? { waProfileName: String(profileName).slice(0, 120) } : {}) },
+    },
+    { upsert: true }
+  );
+  return uid;
+}
+
+// Persists one inbound customer message. Returns true the first time it is fully processed.
+// Safe to retry: if an earlier attempt stored the message but failed before updating the customer and
+// conversation, the retry finishes that work (the message is only marked `done` at the very end).
+async function storeInboundMessage(message, profileName) {
+  const phone = digitsOnly(message.from);
+  const bsuid = bsuidOf(message);
+  const convId = convIdFor(phone, bsuid);
+  if (!message.id || !convId) return false;
+  const preview = previewOf(message);
+  const seen = await db.collection('whatsappMessages').updateOne(
+    { _id: message.id },
+    { $setOnInsert: { direction: 'in', phone: convId, from: message.from || '', type: message.type || 'unknown', text: preview, receivedAt: Date.now(), timestamp: message.timestamp || '', payload: message, done: false } },
+    { upsert: true }
+  );
+  if (!seen.upsertedCount) {
+    const existing = await db.collection('whatsappMessages').findOne({ _id: message.id }, { projection: { done: 1 } });
+    if (!existing || existing.done) return false; // Meta retry of a message that was fully processed
+  }
+  const uid = await upsertCustomer({ phone, bsuid, profileName });
+  const now = Date.now();
+  await db.collection('whatsappConversations').updateOne(
+    { _id: convId },
+    {
+      $set: { phone: convId, uid, ...(bsuid ? { bsuid } : {}), lastInboundAt: now, lastMessageAt: now, lastMessagePreview: preview, lastDirection: 'in', ...(profileName ? { name: String(profileName).slice(0, 120) } : {}) },
+      $inc: { unread: 1 },
+      $setOnInsert: { createdAt: now, handover: false },
+    },
+    { upsert: true }
+  );
+  await db.collection('whatsappMessages').updateOne({ _id: message.id }, { $set: { done: true } });
+  return true;
+}
+
+// Messages YOU send from the WhatsApp Business app (Coexistence "smb_message_echoes"), so the thread shows both sides.
+// `contacts` is the webhook's contacts[] (used when the echo has no phone number in `to`).
+async function storeEchoMessage(echo, contacts = []) {
+  if (!echo || !echo.id) return;
+  // Edits and deletions made in the app change an earlier message; they are not new messages.
+  if (echo.type === 'revoke') {
+    const orig = echo.revoke?.original_message_id;
+    if (orig) await db.collection('whatsappMessages').updateOne({ _id: orig }, { $set: { revoked: true, revokedAt: Date.now() } });
+    return;
+  }
+  if (echo.type === 'edit') {
+    const orig = echo.edit?.original_message_id;
+    if (orig) await db.collection('whatsappMessages').updateOne({ _id: orig }, { $set: { text: previewOf(echo.edit?.message || {}), edited: true, editedAt: Date.now() } });
+    return;
+  }
+  const bsuid = String(echo.to_user_id || '');
+  let phone = digitsOnly(echo.to);
+  if (!phone && bsuid) phone = digitsOnly((contacts.find((c) => String(c.user_id || '') === bsuid) || {}).wa_id);
+  let convId = phone;
+  if (!convId && bsuid) convId = (await db.collection('whatsappConversations').findOne({ bsuid }, { projection: { _id: 1 } }))?._id || 'b_' + bsuid;
+  if (!convId) return; // nothing to attach it to
+  const preview = previewOf(echo);
+  const seen = await db.collection('whatsappMessages').updateOne(
+    { _id: echo.id },
+    { $setOnInsert: { direction: 'out', via: 'business_app', phone: convId, from: digitsOnly(echo.from), to: convId, type: echo.type || 'unknown', text: preview, receivedAt: Date.now(), timestamp: echo.timestamp || '', payload: echo, done: true } },
+    { upsert: true }
+  );
+  if (!seen.upsertedCount) return;
+  const now = Date.now();
+  await db.collection('whatsappConversations').updateOne(
+    { _id: convId },
+    {
+      $set: { phone: convId, uid: phone ? customerUid(phone) : convId, ...(bsuid ? { bsuid } : {}), lastEchoAt: now, lastMessageAt: now, lastMessagePreview: 'You: ' + preview, lastDirection: 'out' },
+      $setOnInsert: { createdAt: now, handover: false },
+    },
+    { upsert: true }
+  );
+}
+
+// Records a message our own server sent (the automatic reply) so the admin thread shows it.
+async function storeAutoReplyMessage(wamid, phone, text) {
+  if (!wamid) return;
+  const now = Date.now();
+  await db.collection('whatsappMessages').updateOne(
+    { _id: wamid },
+    { $setOnInsert: { direction: 'out', via: 'auto_reply', phone, to: phone, type: 'text', text: String(text).slice(0, 500), receivedAt: now, payload: {}, done: true } },
+    { upsert: true }
+  );
+  await db.collection('whatsappConversations').updateOne(
+    { _id: phone },
+    { $set: { lastMessageAt: now, lastMessagePreview: 'Auto-reply: ' + String(text).slice(0, 200), lastDirection: 'out' } }
+  );
+}
+
+// Optional, best-effort automatic reply. Runs after the webhook has been acknowledged.
+async function autoReplyTo(message) {
+  // Only plain text messages are auto-answered. Images, audio, stickers, reactions,
+  // interactive replies etc. are stored but never trigger an automatic reply.
+  if (!autoReplyEnabled || message.type !== 'text' || !digitsOnly(message.from)) return; // needs a phone number to send to
+  const sentAtMs = Number(message.timestamp) * 1000;
+  if (Number.isFinite(sentAtMs) && Date.now() - sentAtMs > MAX_INBOUND_AGE_MS) return;
+  // A person has been answering this customer from the Business app: stay out of the way.
+  const conv = await db.collection('whatsappConversations').findOne({ _id: digitsOnly(message.from) });
+  if (conv?.lastEchoAt && Date.now() - conv.lastEchoAt < HUMAN_ACTIVE_MS) return;
+  if (!(await claimAutoReply(digitsOnly(message.from)))) return;
+
+  const reply = (process.env.WHATSAPP_WELCOME_TEXT || '').trim() ||
+    "Welcome to Let's Meat! 🥩 Tell us what you'd like, the quantity in kg, and your apartment community. Our team will confirm your order here shortly.";
+  const sent = await sendWhatsAppText(message.from, reply);
+  await storeAutoReplyMessage(sent?.messages?.[0]?.id, digitsOnly(message.from), reply).catch((e) => console.error('Could not record auto-reply:', e.message));
 }
 
 app.post('/api/webhooks/whatsapp', express.raw({ type: 'application/json', limit: '2mb' }), async (req, res) => {
@@ -123,42 +312,56 @@ app.post('/api/webhooks/whatsapp', express.raw({ type: 'application/json', limit
   let payload;
   try { payload = JSON.parse(rawBody.toString('utf8')); }
   catch { return res.sendStatus(400); }
-  // Acknowledge promptly; Meta retries webhook deliveries that are not acknowledged.
-  res.sendStatus(200);
+  // If the database is not ready, answer 503 so Meta retries later instead of losing the event.
+  if (!db) return res.sendStatus(503);
+  if (payload.object !== 'whatsapp_business_account') return res.sendStatus(200);
 
+  // Step 1: durably store every message and status BEFORE acknowledging. If storing fails we answer
+  // 500 and Meta redelivers the same payload (storing is idempotent), so nothing is lost.
+  const newMessages = [];
   try {
-    if (payload.object !== 'whatsapp_business_account' || !db) return;
     for (const entry of payload.entry || []) {
       for (const change of entry.changes || []) {
-        if (change.field !== 'messages') continue;
         const value = change.value || {};
-        for (const message of value.messages || []) {
-          if (!message.id || !message.from) continue;
-          const seen = await db.collection('whatsappMessages').updateOne(
-            { _id: message.id },
-            { $setOnInsert: { from: message.from, type: message.type || 'unknown', receivedAt: Date.now(), payload: message } },
-            { upsert: true }
-          );
-          if (!seen.upsertedCount) continue;
-          const incomingText = String(message.text?.body || '').trim();
-          const reply = incomingText.toLowerCase() === 'hi' || incomingText.toLowerCase() === 'hello'
-            ? "Welcome to Let's Meat! 🥩\nWe're here to help with your mutton order. Please reply MENU to see how ordering works."
-            : "Thanks for contacting Let's Meat! 🥩 Our WhatsApp ordering service is being set up. Please try again shortly or place your order through our website.";
-          await sendWhatsAppText(message.from, reply);
+        if (change.field === 'messages') {
+          const names = new Map();
+          for (const c of value.contacts || []) { if (c.wa_id) names.set(digitsOnly(c.wa_id), c.profile?.name); if (c.user_id) names.set('b:' + c.user_id, c.profile?.name); }
+          for (const message of value.messages || []) {
+            if (!message.id) continue;
+            const nm = names.get(digitsOnly(message.from)) || names.get('b:' + bsuidOf(message));
+            if (await storeInboundMessage(message, nm)) newMessages.push(message);
+          }
+          for (const status of value.statuses || []) {
+            if (!status.id) continue;
+            await db.collection('whatsappMessageStatuses').updateOne(
+              { _id: `${status.id}:${status.status}` },
+              { $setOnInsert: { messageId: status.id, status: status.status, recipientId: status.recipient_id || '', timestamp: status.timestamp || '', errors: (status.errors || []).map((e) => ({ code: e.code, title: e.title })), receivedAt: Date.now() } },
+              { upsert: true }
+            );
+            if (status.status === 'failed') console.error('WhatsApp delivery failed:', JSON.stringify((status.errors || []).map((e) => ({ code: e.code, title: e.title }))));
+          }
+          for (const err of value.errors || []) console.error('WhatsApp webhook error:', err?.code, err?.title);
+        } else if (change.field === 'smb_message_echoes') {
+          for (const echo of value.message_echoes || []) await storeEchoMessage(echo, value.contacts || []);
         }
-        for (const status of value.statuses || []) {
-          if (status.id) await db.collection('whatsappMessageStatuses').updateOne(
-            { _id: `${status.id}:${status.status}` },
-            { $setOnInsert: { messageId: status.id, status: status.status, recipientId: status.recipient_id || '', timestamp: status.timestamp || '', receivedAt: Date.now() } },
-            { upsert: true }
-          );
-        }
+        // 'history' and 'smb_app_state_sync' (Coexistence onboarding sync) are acknowledged and not stored yet.
       }
     }
   } catch (error) {
-    console.error('WhatsApp webhook processing failed:', error.message);
+    console.error('WhatsApp webhook storage failed:', error.message);
+    return res.sendStatus(500);
+  }
+  res.sendStatus(200);
+
+  // Step 2: best-effort follow-up work (auto-reply). A failure here never affects stored data.
+  for (const message of newMessages) {
+    try { await autoReplyTo(message); }
+    catch (error) { console.error('WhatsApp auto-reply failed:', error.message); }
   }
 });
+
+// Liveness check for the hosting platform: confirms the process is up without touching MongoDB.
+app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
 app.use(express.json({ limit: '4mb' }));
 app.use(cookieParser());
@@ -195,6 +398,12 @@ const otpSendLimiter = rateLimit({
   windowMs: 15 * 60_000,
   max: 5,
   keyFn: (req) => `${req.ip}:${String(req.body?.phone || '').replace(/\D/g, '').slice(-10)}`,
+});
+// Per-phone cap regardless of IP: each OTP is a billed WhatsApp authentication message.
+const otpPhoneLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  max: 3,
+  keyFn: (req) => `otp:${String(req.body?.phone || '').replace(/\D/g, '').slice(-10)}`,
 });
 const requestLimiter = rateLimit({ windowMs: 15 * 60_000, max: 5 });
 
@@ -250,7 +459,10 @@ async function connect() {
     db.collection('orders').createIndex({ weekend: 1 }),
     db.collection('walletTx').createIndex({ uid: 1, createdAt: -1 }),
     db.collection('requests').createIndex({ createdAt: -1 }),
-  ]).catch(() => {});
+    db.collection('whatsappMessages').createIndex({ phone: 1, receivedAt: -1 }),
+    db.collection('whatsappConversations').createIndex({ lastMessageAt: -1 }),
+    db.collection('whatsappConversations').createIndex({ bsuid: 1 }, { sparse: true }),
+  ]).catch((e) => console.error('Index creation failed (continuing):', e.message));
 }
 
 function requireDb(_req, res, next) {
@@ -293,12 +505,12 @@ function requireUser(req, res, next) {
 
 /* ---------------- Health & Auth Routes ---------------- */
 app.get('/api/health', async (_req, res) => {
-  if (!db) return res.status(503).json({ ok: false, error: 'Database not connected.' });
+  if (!db) return res.status(503).json({ ok: false });
   try {
     await db.command({ ping: 1 });
-    res.json({ ok: true, db: 'mongodb', database: db.databaseName });
+    res.json({ ok: true });
   } catch {
-    res.status(503).json({ ok: false, error: 'Database unavailable.' });
+    res.status(503).json({ ok: false });
   }
 });
 
@@ -345,39 +557,81 @@ app.post('/api/auth/admin/password', authLimiter, requireDb, requireAdmin, async
   res.json({ ok: true });
 }));
 
-app.post('/api/auth/otp/send', otpSendLimiter, requireDb, asyncHandler(async (req, res) => {
+const OTP_RESEND_COOLDOWN_MS = 30_000;
+const OTP_MAX_ATTEMPTS = 5;
+// Codes are stored as a keyed hash (HMAC with the server secret), never in plain text.
+const hashOtp = (phone, code) => crypto.createHmac('sha256', jwtSecret).update(`${phone}:${code}`).digest('hex');
+
+app.post('/api/auth/otp/send', otpSendLimiter, otpPhoneLimiter, requireDb, asyncHandler(async (req, res) => {
+  if (!websiteCheckoutEnabled) {
+    return res.status(403).json({ error: 'Customer sign-in is not used. Please order on WhatsApp.' });
+  }
   const phone = String(req.body?.phone || '').replace(/[^0-9]/g, '').slice(-10);
   if (!/^[6-9]\d{9}$/.test(phone)) {
     return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
   }
+  const demoOtp = !isProd && process.env.ALLOW_DEMO_OTP !== 'false';
+  if (!demoOtp && !whatsappConfigured) {
+    // Never store or reveal a code we cannot deliver.
+    return res.status(503).json({ error: 'Sign-in by WhatsApp is not available yet. Please try again later.' });
+  }
+  const previous = await db.collection('otpCodes').findOne({ phone });
+  if (previous?.sentAt && Date.now() - previous.sentAt < OTP_RESEND_COOLDOWN_MS) {
+    return res.status(429).json({ error: 'Please wait 30 seconds before requesting another code.' });
+  }
   const code = String(crypto.randomInt(100000, 1000000));
+  // Replaces any earlier code for this number, so only the newest code can ever be used.
   await db.collection('otpCodes').updateOne(
     { phone },
-    { $set: { codeHash: crypto.createHash('sha256').update(code).digest('hex'), expiresAt: new Date(Date.now() + 10 * 60 * 1000), attempts: 0 } },
+    { $set: { codeHash: hashOtp(phone, code), expiresAt: new Date(Date.now() + 10 * 60 * 1000), attempts: 0, sentAt: Date.now() } },
     { upsert: true }
   );
-  if (!isProd && process.env.ALLOW_DEMO_OTP !== 'false') {
+  if (demoOtp) {
     return res.json({ channel: 'demo', demoCode: code });
+  }
+  try {
+    await sendWhatsAppOtp('91' + phone, code);
+  } catch (error) {
+    // Delivery failed: remove the stored code so neither it nor the previous one stays usable.
+    await db.collection('otpCodes').deleteOne({ phone }).catch(() => {});
+    console.error('OTP delivery failed:', error.message);
+    return res.status(502).json({ error: 'We could not send the code on WhatsApp. Please try again in a moment.' });
   }
   res.json({ channel: 'whatsapp' });
 }));
 
 app.post('/api/auth/otp/verify', authLimiter, requireDb, asyncHandler(async (req, res) => {
+  if (!websiteCheckoutEnabled) {
+    return res.status(403).json({ error: 'Customer sign-in is not used. Please order on WhatsApp.' });
+  }
   const phone = String(req.body?.phone || '').replace(/[^0-9]/g, '').slice(-10);
   const code = String(req.body?.code || '').trim();
-  const otp = await db.collection('otpCodes').findOne({ phone });
-  if (!otp || otp.expiresAt <= new Date()) {
+  if (!/^\d{10}$/.test(phone) || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: 'Enter the 6-digit code.' });
+  }
+  // Count the attempt atomically BEFORE comparing, so parallel guesses cannot exceed the limit.
+  const otp = await db.collection('otpCodes').findOneAndUpdate(
+    { phone, expiresAt: { $gt: new Date(Date.now()) }, attempts: { $lt: OTP_MAX_ATTEMPTS } },
+    { $inc: { attempts: 1 } },
+    { returnDocument: 'after' }
+  );
+  if (!otp) {
+    const existing = await db.collection('otpCodes').findOne({ phone });
+    if (existing && existing.expiresAt > new Date(Date.now()) && existing.attempts >= OTP_MAX_ATTEMPTS) {
+      return res.status(429).json({ error: 'Too many wrong attempts. Please resend.' });
+    }
     return res.status(400).json({ error: 'Code expired. Please resend.' });
   }
-  if (otp.attempts >= 5) {
-    return res.status(429).json({ error: 'Too many wrong attempts. Please resend.' });
-  }
-  const codeHash = crypto.createHash('sha256').update(code).digest('hex');
-  if (!otp.codeHash || !crypto.timingSafeEqual(Buffer.from(codeHash, 'hex'), Buffer.from(otp.codeHash, 'hex'))) {
-    await db.collection('otpCodes').updateOne({ phone }, { $inc: { attempts: 1 } });
+  const expected = Buffer.from(otp.codeHash || '', 'hex');
+  const given = Buffer.from(hashOtp(phone, code), 'hex');
+  if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) {
     return res.status(401).json({ error: 'Wrong code. Please try again.' });
   }
-  await db.collection('otpCodes').deleteOne({ phone });
+  // Single use: only one concurrent request can consume the code.
+  const used = await db.collection('otpCodes').deleteOne({ phone, codeHash: otp.codeHash });
+  if (used.deletedCount !== 1) {
+    return res.status(400).json({ error: 'Code expired. Please resend.' });
+  }
   const uid = 'p_91' + phone;
   const prof = await db.collection('users').findOne({ _id: uid });
   const u = { uid, phone: '+91' + phone, email: '', name: prof?.name || '', provider: 'phone', role: 'customer' };
@@ -400,71 +654,235 @@ app.get('/api/auth/me', asyncHandler(async (req, res) => {
   res.json(u);
 }));
 
-/* ---------------- Server-side Order Placement ---------------- */
+/* ---------------- Orders ----------------
+   Business model: the website is a storefront and orders are confirmed over WhatsApp. Confirmed orders are
+   recorded by the admin (POST /api/admin/orders). The old website checkout (POST /api/orders) is kept but
+   switched OFF unless WEBSITE_CHECKOUT=on, so payment fields and logic stay ready for a future gateway.
+   There is deliberately NO automatic order-window restriction anywhere on the server. */
+const websiteCheckoutEnabled = (process.env.WEBSITE_CHECKOUT || '').trim().toLowerCase() === 'on';
+
+// Authoritative fallback catalogue, used only for products that have no document in MongoDB yet.
+// Mirrors DEFAULTS.products in frontend/js/logic.js. Prices are NEVER taken from the website visitor.
+const DEFAULT_PRODUCTS = {
+  curry: { name: 'Curry Cut', price: 850 },
+  biryani: { name: 'Biryani Cut', price: 880 },
+  boneless: { name: 'Boneless', price: 1050 },
+  keema: { name: 'Keema', price: 920 },
+};
+// Mirrors DEFAULTS.site in frontend/js/logic.js; only used by the optional website checkout.
+const DEFAULT_SITE = {
+  ordersOpen: true,
+  weights: [0.5, 1, 2, 5, 10],
+  slots: ['Sunday 7 – 9 AM', 'Sunday 9 – 11 AM', 'Sunday 11 AM – 1 PM'],
+};
+
+async function loadSite() {
+  const doc = (await db.collection('settings').findOne({ _id: 'site' })) || {};
+  const site = { ...DEFAULT_SITE };
+  for (const k of Object.keys(DEFAULT_SITE)) if (doc[k] !== undefined && doc[k] !== null) site[k] = doc[k];
+  if (!Array.isArray(site.weights) || !site.weights.length) site.weights = DEFAULT_SITE.weights;
+  if (!Array.isArray(site.slots) || !site.slots.length) site.slots = DEFAULT_SITE.slots;
+  return site;
+}
+
+/* The next Sunday after today, in India time. Only used as the DEFAULT delivery date for admin-created
+   orders; the admin can pick any date. It is a convenience, not a rule. */
+const IST_OFFSET_MS = 330 * 60_000;
+const ymdUtc = (d) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+function nextSundayIst(nowMs = Date.now()) {
+  const wall = new Date(nowMs + IST_OFFSET_MS);
+  const d = new Date(Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate()));
+  d.setUTCDate(d.getUTCDate() + ((7 - wall.getUTCDay()) % 7 || 7));
+  return ymdUtc(d);
+}
+const isRealDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && ymdUtc(new Date(s + 'T00:00:00Z')) === s;
+
+/* Community list: the built-in RERA list (frontend/js/societies.js) plus admin-added communities. */
+function socKey(name, area, d) {
+  const s = (name + '|' + (area || '') + '|' + d).toLowerCase();
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return 's' + h.toString(36);
+}
+function loadBaseSocieties() {
+  const map = new Map();
+  try {
+    const sandbox = { window: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(frontendDir, 'js', 'societies.js'), 'utf8'), sandbox, { timeout: 5000 });
+    const districts = sandbox.window.LM_DISTRICTS || [];
+    for (const [n, a, d] of sandbox.window.LM_SOCIETIES || []) map.set(socKey(n, a, d), { name: String(n), area: String(a || ''), district: String(districts[d] || '') });
+  } catch (err) {
+    console.error('Could not load the societies list:', err.message);
+  }
+  return map;
+}
+const baseSocieties = loadBaseSocieties();
+
+async function resolveSociety(key) {
+  const override = await db.collection('communityOverrides').findOne({ _id: key });
+  if (override?.hidden) return null;
+  const base = baseSocieties.get(key);
+  if (base) return base;
+  const custom = await db.collection('customSocieties').findOne({ _id: key });
+  return custom ? { name: String(custom.name || ''), area: String(custom.area || ''), district: String(custom.district || '') } : null;
+}
+
+async function resolveProduct(productId) {
+  const doc = await db.collection('products').findOne({ _id: productId });
+  if (doc) {
+    if (doc.active === false) return null;
+    const price = Number(doc.price ?? doc.pricePerKg);
+    return Number.isFinite(price) && price > 0 ? { name: String(doc.name || ''), price } : null;
+  }
+  return Object.prototype.hasOwnProperty.call(DEFAULT_PRODUCTS, productId) ? DEFAULT_PRODUCTS[productId] : null;
+}
+
+// Takes up to `subtotal` from the customer's wallet. Runs inside the order transaction, so the
+// deduction, the order, the wallet ledger entry and the community progress commit or fail together.
+async function reserveWallet(uid, subtotal, session) {
+  const profile = (await db.collection('users').findOne({ _id: uid }, { session })) || {};
+  const want = Math.min(Math.max(0, Math.floor(Number(profile.wallet) || 0)), subtotal);
+  if (want <= 0) return 0;
+  const r = await db.collection('users').updateOne({ _id: uid, wallet: { $gte: want } }, { $inc: { wallet: -want } }, { session });
+  if (r.modifiedCount !== 1) throw new Error('Wallet changed during checkout.');
+  return want;
+}
+
+/* Writes one order. One transaction: optional wallet deduction + order + wallet ledger + community progress.
+   If any step fails MongoDB rolls everything back. Requires a replica set (MongoDB Atlas is one).
+   `decide(total)` returns the { status, payment } for the order. */
+async function insertOrder({ uid, fields, pricePerKg, weightKg, useWallet, decide }) {
+  const subtotal = Math.round(pricePerKg * weightKg);
+  const id = crypto.randomBytes(10).toString('base64url');
+  let created;
+  const session = client.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const walletUsed = useWallet ? await reserveWallet(uid, subtotal, session) : 0;
+      const total = subtotal - walletUsed;
+      const order = { uid, ...fields, pricePerKg, weightKg, subtotal, walletUsed, total, ...decide(total), createdAt: Date.now() };
+      await db.collection('orders').insertOne({ _id: id, ...order }, { session });
+      if (walletUsed > 0) {
+        await db.collection('walletTx').insertOne({
+          _id: crypto.randomBytes(10).toString('base64url'),
+          uid,
+          amount: -walletUsed,
+          reason: 'Used on order #' + id.slice(-6).toUpperCase(),
+          createdAt: Date.now(),
+        }, { session });
+      }
+      await db.collection('progress').updateOne({ _id: `${order.weekend}_${order.societyKey}` }, { $inc: { kg: weightKg, orders: 1 } }, { upsert: true, session });
+      created = { id, ...order };
+    }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
+  } finally {
+    await session.endSession();
+  }
+  return created;
+}
+
+/* ---- Website checkout (OFF by default) ---- */
 app.post('/api/orders', requireDb, requireUser, asyncHandler(async (req, res) => {
+  if (!websiteCheckoutEnabled) {
+    return res.status(403).json({ error: 'Orders are taken on WhatsApp. Message us at +91 83745 63339.' });
+  }
   const u = req.user;
   const body = sanitizeDoc(req.body || {});
   const productId = String(body.productId || '').trim();
   const weightKg = Number(body.weightKg);
   const societyKey = String(body.societyKey || '').trim();
   const weekend = String(body.weekend || '').trim();
+  const slot = String(body.slot || '').trim();
 
-  if (!productId || !Number.isFinite(weightKg) || weightKg <= 0 || weightKg > 20 || !societyKey || !weekend) {
+  if (!productId || !Number.isFinite(weightKg) || weightKg <= 0 || !societyKey || !isRealDate(weekend) || !slot) {
     return res.status(400).json({ error: 'Invalid order details.' });
   }
+  if (!baseSocieties.size) return res.status(503).json({ error: 'Orders are temporarily unavailable.' });
 
-  // Look up authoritative product price from DB (fall back to client price only if products collection not yet seeded)
-  const product = await db.collection('products').findOne({ _id: productId });
-  const pricePerKg = product ? Number(product.price ?? product.pricePerKg) : Number(body.pricePerKg);
-  if (!Number.isFinite(pricePerKg) || pricePerKg <= 0) {
-    return res.status(400).json({ error: 'Invalid product price.' });
-  }
+  const site = await loadSite();
+  if (site.ordersOpen === false) return res.status(409).json({ error: 'Orders are paused this week.' });
+  if (!site.weights.map(Number).includes(weightKg)) return res.status(400).json({ error: 'Please choose one of the available weights.' });
+  if (!site.slots.includes(slot)) return res.status(400).json({ error: 'Please choose an available delivery slot.' });
+  const society = await resolveSociety(societyKey);
+  if (!society) return res.status(400).json({ error: 'Please choose a valid community.' });
+  const product = await resolveProduct(productId);
+  if (!product) return res.status(400).json({ error: 'This product is not available.' });
 
   const profile = (await db.collection('users').findOne({ _id: u.uid })) || {};
-  const wallet = Math.max(0, Number(profile.wallet) || 0);
-  const subtotal = Math.round(pricePerKg * weightKg);
-  const walletUsed = Math.min(wallet, subtotal);
-  const id = crypto.randomBytes(10).toString('base64url');
+  const name = String(body.name || profile.name || '').trim().slice(0, 120);
+  const flat = String(body.flat || profile.flat || '').trim().slice(0, 80);
+  const phone = String(body.phone || profile.phone || u.phone || '').trim().slice(0, 20);
+  if (!name || !flat || phone.replace(/\D/g, '').length < 10) {
+    return res.status(400).json({ error: 'Please provide your name, flat and a valid phone number.' });
+  }
 
-  const order = {
+  const created = await insertOrder({
     uid: u.uid,
-    email: u.email || '',
-    name: String(body.name || profile.name || '').slice(0, 120),
-    phone: String(body.phone || profile.phone || u.phone || '').slice(0, 20),
-    flat: String(body.flat || profile.flat || '').slice(0, 80),
-    productId,
-    productName: String(product?.name || body.productName || '').slice(0, 120),
+    fields: { email: u.email || '', name, phone, flat, productId, productName: product.name, societyKey, societyName: society.name, slot, weekend, notes: String(body.notes || '').slice(0, 300), source: 'website' },
+    pricePerKg: product.price,
+    weightKg,
+    useWallet: true,
+    // 'paid' only when nothing is left to pay (fully covered by wallet credit); otherwise it waits for a payment provider.
+    decide: (total) => total === 0
+      ? { status: 'paid', payment: { method: 'wallet', status: 'paid' } }
+      : { status: 'pending_payment', payment: { method: 'razorpay', status: 'pending' } },
+  });
+  res.json(created);
+}));
+
+/* ---- Admin: record a CONFIRMED order (for example after confirming it with the customer on WhatsApp) ---- */
+const ORDER_SOURCES = new Set(['whatsapp', 'phone', 'other']);
+const PAYMENT_STATUSES = new Set(['pending', 'paid', 'cod']);
+app.post('/api/admin/orders', requireDb, requireAdmin, asyncHandler(async (req, res) => {
+  const body = sanitizeDoc(req.body || {});
+  const productId = String(body.productId || '').trim();
+  const weightKg = Number(body.weightKg);
+  const societyKey = String(body.societyKey || '').trim();
+  const weekend = String(body.weekend || '').trim() || nextSundayIst();
+  const phoneDigits = digitsOnly(body.phone).slice(-10);
+
+  if (!productId || !Number.isFinite(weightKg) || weightKg <= 0 || weightKg > 100) return res.status(400).json({ error: 'Enter a valid product and weight (kg).' });
+  if (!/^[6-9]\d{9}$/.test(phoneDigits)) return res.status(400).json({ error: 'Enter a valid 10-digit customer phone number.' });
+  if (!isRealDate(weekend)) return res.status(400).json({ error: 'Delivery date must be a valid date (YYYY-MM-DD).' });
+  const society = societyKey ? await resolveSociety(societyKey) : null;
+  if (!society) return res.status(400).json({ error: 'Choose a valid community.' });
+  const product = await resolveProduct(productId);
+  if (!product) return res.status(400).json({ error: 'This product is not available.' });
+  let pricePerKg = product.price;
+  let priceOverride = false;
+  if (body.pricePerKg !== undefined && body.pricePerKg !== '' && body.pricePerKg !== null) {
+    const p = Number(body.pricePerKg);
+    if (!Number.isFinite(p) || p <= 0 || p > 100000) return res.status(400).json({ error: 'Enter a valid price per kg.' });
+    if (p !== product.price) { pricePerKg = p; priceOverride = true; }
+  }
+
+  const uid = customerUid('91' + phoneDigits);
+  const existing = (await db.collection('users').findOne({ _id: uid })) || {};
+  const name = String(body.name || existing.name || existing.waProfileName || '').trim().slice(0, 120);
+  const flat = String(body.flat || existing.flat || '').trim().slice(0, 80);
+  if (!name) return res.status(400).json({ error: 'Enter the customer name.' });
+  const source = ORDER_SOURCES.has(body.source) ? body.source : 'whatsapp';
+  const paymentStatus = PAYMENT_STATUSES.has(body.paymentStatus) ? body.paymentStatus : 'pending';
+  const paymentMethod = String(body.paymentMethod || 'upi').trim().slice(0, 30);
+
+  const created = await insertOrder({
+    uid,
+    fields: {
+      email: '', name, phone: '+91' + phoneDigits, flat, productId, productName: product.name, societyKey, societyName: society.name,
+      slot: String(body.slot || '').trim().slice(0, 80), weekend, notes: String(body.notes || '').slice(0, 300),
+      source, createdBy: 'admin', ...(priceOverride ? { priceOverride: true } : {}),
+    },
     pricePerKg,
     weightKg,
-    societyKey,
-    societyName: String(body.societyName || '').slice(0, 160),
-    slot: String(body.slot || '').slice(0, 80),
-    weekend,
-    notes: String(body.notes || '').slice(0, 300),
-    subtotal,
-    walletUsed,
-    total: subtotal - walletUsed,
-    status: 'paid',
-    payment: { method: 'pending-gateway' },
-    createdAt: Date.now(),
-  };
-
-  await db.collection('orders').insertOne({ _id: id, ...order });
-  if (walletUsed > 0) {
-    await db.collection('users').updateOne({ _id: u.uid }, { $set: { wallet: wallet - walletUsed } }, { upsert: true });
-    const txId = crypto.randomBytes(10).toString('base64url');
-    await db.collection('walletTx').insertOne({
-      _id: txId,
-      uid: u.uid,
-      amount: -walletUsed,
-      reason: 'Used on order #' + id.slice(-6).toUpperCase(),
-      createdAt: Date.now(),
-    });
-  }
-  const progId = `${weekend}_${societyKey}`;
-  await db.collection('progress').updateOne({ _id: progId }, { $inc: { kg: weightKg, orders: 1 } }, { upsert: true });
-
-  res.json({ id, ...order });
+    useWallet: false,
+    decide: () => ({ status: 'confirmed', payment: { method: paymentMethod, status: paymentStatus } }),
+  });
+  // Remember the customer's details for next time without overwriting anything they already have.
+  await db.collection('users').updateOne(
+    { _id: uid },
+    { $setOnInsert: { createdAt: Date.now(), source }, $set: { phone: '+91' + phoneDigits, societyKey, societyName: society.name, ...(existing.name ? {} : { name }), ...(flat ? { flat } : {}), lastOrderAt: Date.now() } },
+    { upsert: true }
+  );
+  res.json(created);
 }));
 
 /* ---------------- Role-Based Collection Access ---------------- */
@@ -508,10 +926,8 @@ function collectionGuard(req, res, next) {
     return next();
   }
 
-  // Authenticated progress increment (bounded)
-  if (req.method === 'POST' && c === 'progress' && req.path.endsWith('/incr')) {
-    return next();
-  }
+  // Community progress is only changed by the server (POST /api/orders) or by an admin; customers
+  // can no longer call /incr themselves, which previously let them inflate their community's bar.
 
   return res.status(403).json({ error: 'Not allowed.' });
 }
@@ -605,7 +1021,7 @@ app.post('/api/db/:collection/:id/incr', asyncHandler(async (req, res) => {
   if (typeof field !== 'string' || !/^\w+$/.test(field) || typeof amount !== 'number' || !Number.isFinite(amount)) {
     return res.status(400).json({ error: 'Invalid increment.' });
   }
-  if (u?.role !== 'admin' && (c !== 'progress' || !['kg', 'orders'].includes(field) || amount <= 0 || amount > 50)) {
+  if (u?.role !== 'admin') {
     return res.status(403).json({ error: 'Not allowed.' });
   }
   await db.collection(c).updateOne({ _id: req.params.id }, { $inc: { [field]: amount } }, { upsert: true });
@@ -624,9 +1040,33 @@ app.use((err, _req, res, _next) => {
 app.use(express.static(frontendDir, { extensions: ['html'], dotfiles: 'deny' }));
 app.get('*', (_req, res) => res.sendFile(path.join(frontendDir, 'index.html')));
 
-connect()
-  .then(() => app.listen(PORT, () => console.log(`Lets Meat backend running at http://localhost:${PORT}`)))
-  .catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+// Start listening immediately so the platform health check passes and webhooks get a clear 503
+// (which Meta retries) instead of connection errors while MongoDB is still connecting.
+const server = app.listen(PORT, () => console.log(`Lets Meat backend running on port ${PORT}`));
+
+async function connectWithRetry() {
+  if (!client) return;
+  let delay = 2000;
+  for (;;) {
+    try {
+      await connect();
+      console.log('MongoDB connected.');
+      return;
+    } catch (err) {
+      db = undefined;
+      console.error(`MongoDB connection failed (${err.message}). Retrying in ${delay / 1000}s.`);
+      await new Promise((r) => setTimeout(r, delay));
+      delay = Math.min(delay * 2, 30_000);
+    }
+  }
+}
+connectWithRetry();
+
+process.on('unhandledRejection', (reason) => console.error('Unhandled rejection:', reason));
+// After an uncaught exception the process state is unknown: log and exit so Render restarts it cleanly.
+process.on('uncaughtException', (err) => { console.error('Uncaught exception:', err); process.exit(1); });
+process.on('SIGTERM', () => {
+  console.log('SIGTERM received, shutting down.');
+  server.close(() => client?.close().finally(() => process.exit(0)));
+  setTimeout(() => process.exit(0), 8000).unref();
+});
