@@ -705,11 +705,16 @@ async function autoReplyTo(message) {
     return;
   }
 
-  const askSlot = async (nextDraft) => {
-    const site = await loadSite();
-    const slots = (site.slots || DEFAULT_SITE.slots).slice(0, 3);
-    const buttons = slots.map((s, i) => ({ id: `slot:${i}`, title: s.replace(/^Sunday\s+/i, '') }));
-    await sendButtons(`Delivery: *${nextDraft.flat}, ${nextDraft.societyName}*\n\nSelect your Sunday slot:`, buttons, { step: 'slot', draft: nextDraft, updatedAt: Date.now() });
+  const sendConfirm = async (nextDraft) => {
+    nextDraft.slot = 'Before 8 AM';
+    nextDraft.weekend = nextSundayIst();
+    const subtotal = Math.round(nextDraft.pricePerKg * nextDraft.weightKg);
+    const summary = `*Order Summary*\n${nextDraft.productName} × ${nextDraft.weightKg} kg — *₹${subtotal}*\n${nextDraft.flat}, ${nextDraft.societyName}\nSunday before 8 AM (${nextDraft.weekend})`;
+    await sendButtons(
+      summary,
+      [{ id: 'order_confirm', title: 'Confirm Order' }, { id: 'order_restart', title: 'Change' }, { id: 'order_cancel', title: 'Cancel' }],
+      { step: 'confirm', draft: nextDraft, updatedAt: Date.now() }
+    );
   };
 
   if (state.step === 'cut') {
@@ -761,7 +766,7 @@ async function autoReplyTo(message) {
       draft.societyName = user.societyName;
       draft.address = user.address || '';
       draft.flat = user.flat;
-      await askSlot(draft);
+      await sendConfirm(draft);
       return;
     }
     await askCommunity(draft);
@@ -824,6 +829,10 @@ async function autoReplyTo(message) {
   }
 
   if (state.step === 'other_address') {
+    if (interactiveId) {
+      await sendText("Please type your *full delivery address*:", { ...state, updatedAt: Date.now() });
+      return;
+    }
     const addr = rawText.trim().slice(0, 240);
     if (addr.length < 5) {
       await sendText("Please enter your *full delivery address*:", { ...state, updatedAt: Date.now() });
@@ -837,6 +846,14 @@ async function autoReplyTo(message) {
   }
 
   if (state.step === 'flat') {
+    if (lower === 'addr_other' || lower === 'soc:other') {
+      await sendText("Please enter your *full delivery address*:", { step: 'other_address', draft, updatedAt: Date.now() });
+      return;
+    }
+    if (interactiveId) {
+      await sendText("Please type your *Tower & Flat* (e.g. Tower B 402):", { ...state, updatedAt: Date.now() });
+      return;
+    }
     const flatVal = rawText.slice(0, 80);
     if (!flatVal) {
       await sendText("Enter your *Tower & Flat* (e.g. Tower B 402):", { ...state, updatedAt: Date.now() });
@@ -852,28 +869,7 @@ async function autoReplyTo(message) {
       await sendMenu(`Address saved for *${user.name || draft.name}*!`);
       return;
     }
-    await askSlot(draft);
-    return;
-  }
-
-  if (state.step === 'slot') {
-    const site = await loadSite();
-    const slots = site.slots || DEFAULT_SITE.slots;
-    const idx = lower.startsWith('slot:') ? Number(lower.slice(5)) : (/^\d+$/.test(lower) ? Number(lower) - 1 : -1);
-    const picked = (idx >= 0 && idx < slots.length) ? slots[idx] : slots.find((s) => s.toLowerCase().includes(lower));
-    if (!picked) {
-      await askSlot(draft);
-      return;
-    }
-    draft.slot = picked;
-    draft.weekend = nextSundayIst();
-    const subtotal = Math.round(draft.pricePerKg * draft.weightKg);
-    const summary = `*Order Summary*\n${draft.productName} × ${draft.weightKg} kg — *₹${subtotal}*\n${draft.flat}, ${draft.societyName}\n${draft.slot} (${draft.weekend})`;
-    await sendButtons(
-      summary,
-      [{ id: 'order_confirm', title: 'Confirm Order' }, { id: 'order_restart', title: 'Change' }, { id: 'order_cancel', title: 'Cancel' }],
-      { step: 'confirm', draft, updatedAt: Date.now() }
-    );
+    await sendConfirm(draft);
     return;
   }
 
@@ -1561,6 +1557,40 @@ app.post('/api/admin/whatsapp/reply', requireDb, requireAdmin, asyncHandler(asyn
   res.json({ ok: true, id: wamid });
 }));
 
+/* ---------------- Bootstrap (single-request storefront load) ---------------- */
+const BOOTSTRAP_TTL_MS = 30_000;
+const BOOTSTRAP_COLS = new Set(['settings', 'products', 'posts', 'media']);
+let bootstrapCache = null; // { data, at }
+const invalidateBootstrap = (col) => { if (!col || BOOTSTRAP_COLS.has(col)) bootstrapCache = null; };
+const mapId = (d) => { const { _id, ...rest } = d; return { id: String(_id), ...rest }; };
+
+app.get('/api/bootstrap', requireDb, asyncHandler(async (req, res) => {
+  const user = tokenUser(req);
+  const now = Date.now();
+  if (!bootstrapCache || (now - bootstrapCache.at > BOOTSTRAP_TTL_MS)) {
+    const [settingsDocs, productDocs, postDocs, mediaDocs] = await Promise.all([
+      db.collection('settings').find({ _id: { $in: ['content', 'site', 'community', 'seeded'] } }).toArray(),
+      db.collection('products').find({}).toArray(),
+      db.collection('posts').find({}).toArray(),
+      db.collection('media').find({}).toArray(),
+    ]);
+    const settingsById = Object.fromEntries(settingsDocs.map((d) => [String(d._id), mapId(d)]));
+    bootstrapCache = {
+      at: now,
+      data: {
+        content: settingsById.content || null,
+        site: settingsById.site || null,
+        community: settingsById.community || null,
+        seeded: settingsById.seeded || null,
+        products: productDocs.map(mapId),
+        posts: postDocs.map(mapId),
+        media: mediaDocs.map(mapId),
+      },
+    };
+  }
+  res.json({ user, ...bootstrapCache.data });
+}));
+
 /* ---------------- Role-Based Collection Access ---------------- */
 const publicCollections = new Set(['settings', 'products', 'posts', 'media', 'progress', 'communityOverrides', 'customSocieties', 'societies']);
 const adminOnlyCollections = new Set(['settings', 'products', 'posts', 'media', 'communityOverrides', 'customSocieties', 'societies', 'settlements']);
@@ -1656,6 +1686,7 @@ app.put('/api/db/:collection/:id', asyncHandler(async (req, res) => {
   } else {
     await db.collection(c).replaceOne({ _id: req.params.id }, data, { upsert: true });
   }
+  invalidateBootstrap(c);
   res.json({ id: req.params.id });
 }));
 
@@ -1682,11 +1713,13 @@ app.post('/api/db/:collection', asyncHandler(async (req, res) => {
     : raw;
 
   await db.collection(c).updateOne({ _id: id }, { $set: data }, { upsert: true });
+  invalidateBootstrap(c);
   res.json({ id });
 }));
 
 app.delete('/api/db/:collection/:id', asyncHandler(async (req, res) => {
   await db.collection(req.params.collection).deleteOne({ _id: req.params.id });
+  invalidateBootstrap(req.params.collection);
   res.json({ ok: true });
 }));
 
@@ -1713,7 +1746,14 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: isProd ? 'Internal server error.' : (err?.message || 'Internal server error.') });
 });
 
-app.use(express.static(frontendDir, { extensions: ['html'], dotfiles: 'deny' }));
+app.use(express.static(frontendDir, {
+  extensions: ['html'],
+  dotfiles: 'deny',
+  maxAge: '1h',
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+  },
+}));
 app.get('*', (_req, res) => res.sendFile(path.join(frontendDir, 'index.html')));
 
 // Start listening immediately so the platform health check passes and webhooks get a clear 503

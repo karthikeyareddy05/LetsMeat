@@ -584,7 +584,7 @@
     document.body.classList.remove('is-admin');
     try{
       [C, SITE] = await Promise.all([LM.content(), LM.settings().then(x=>x.site)]);
-      if (parts[0]==='admin') await window.LM_Admin.render(parts[1]||'dashboard', q);
+      if (parts[0]==='admin') { LM.clearBootCache && LM.clearBootCache(); await window.LM_Admin.render(parts[1]||'dashboard', q); }
       else if (parts[0]==='order' || parts[0]==='login' || parts[0]==='account') await pageOrderOnWhatsApp(q);
       else if (parts[0]==='community') await pageCommunity();
       else if (parts[0]==='blog') await pageBlog(parts[1]);
@@ -613,11 +613,34 @@
 
   window.addEventListener('hashchange', route);
   const boot = async()=>{
-    try{ await Store.init() }catch(e){ app().innerHTML=`<div class="wrap" style="padding:80px 24px"><h2>Could not connect</h2><p class="muted">${esc(e.message)}</p></div>`; return }
-    await seedDemo();
+    const hasBootstrap = Store.mode === 'mongo' && typeof Store.bootstrap === 'function';
+    if (hasBootstrap) {
+      const renderedFromCache = !location.hash.startsWith('#/admin') && LM.hydrateFromCache();
+      if (renderedFromCache) {
+        const prevSnap = localStorage.getItem('lm_boot_v1') || '';
+        await route();
+        Store.bootstrap().then((data) => {
+          LM.applyBoot(data, true);
+          const nextSnap = localStorage.getItem('lm_boot_v1') || '';
+          if (!location.hash.startsWith('#/admin') && nextSnap !== prevSnap) route();
+        }).catch(() => {});
+      } else {
+        try {
+          const data = await Store.bootstrap();
+          LM.applyBoot(data, true);
+        } catch(e) {
+          app().innerHTML=`<div class="wrap" style="padding:80px 24px"><h2>Could not connect</h2><p class="muted">${esc(e.message)}</p></div>`;
+          return;
+        }
+        await route();
+      }
+    } else {
+      try{ await Store.init() }catch(e){ app().innerHTML=`<div class="wrap" style="padding:80px 24px"><h2>Could not connect</h2><p class="muted">${esc(e.message)}</p></div>`; return }
+      await seedDemo();
+      await route();
+    }
     let last = Store.user ? Store.user.uid : null;
     Store.onAuth(u=>{ const id=u?u.uid:null; if(id!==last){ last=id; if(!u){ sessionStorage.removeItem('lm_after'); if(location.hash.startsWith('#/admin')) route(); else go('#/') } } });
-    route();
   };
   if (document.readyState==='loading') document.addEventListener('DOMContentLoaded', boot); else setTimeout(boot,0);
 })();

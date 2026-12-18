@@ -75,19 +75,46 @@
   }
   function invalidateSocieties(){ SOC_CACHE=null }
 
+  let BOOT_DATA = null;
+  const BOOT_CACHE_KEY = 'lm_boot_v1';
+  function applyBoot(data, saveCache = true){
+    if (!data) return;
+    BOOT_DATA = data;
+    CONTENT_CACHE = null;
+    if (saveCache){
+      try {
+        // Cache text/catalog snapshot (skip large base64 media blobs if >500KB)
+        const slim = { ...data, media: (data.media||[]).filter(m=>String(m.data||'').length < 150000) };
+        localStorage.setItem(BOOT_CACHE_KEY, JSON.stringify({ at: Date.now(), data: slim }));
+      } catch(e){}
+    }
+  }
+  function hydrateFromCache(){
+    try {
+      const raw = JSON.parse(localStorage.getItem(BOOT_CACHE_KEY) || 'null');
+      if (raw && raw.data) { applyBoot(raw.data, false); return true; }
+    } catch(e){}
+    return false;
+  }
+  function clearBootCache(){ BOOT_DATA = null; CONTENT_CACHE = null; try{ localStorage.removeItem(BOOT_CACHE_KEY) }catch(e){} }
+
   async function settings(){
+    if (BOOT_DATA) {
+      return { site: {...DEFAULTS.site, ...(BOOT_DATA.site||{})}, community: {...DEFAULTS.community, ...(BOOT_DATA.community||{})} };
+    }
     const [site, comm] = await Promise.all([Store.get('settings','site'), Store.get('settings','community')]);
     return { site: {...DEFAULTS.site, ...(site||{})}, community: {...DEFAULTS.community, ...(comm||{})} };
   }
   async function products(all){
-    let p = await Store.list('products');
-    if (!p.length) p = DEFAULTS.products;
+    let p = BOOT_DATA ? (BOOT_DATA.products||[]).slice() : await Store.list('products');
+    if (!p.length) p = DEFAULTS.products.slice();
     p.sort((a,b)=>(a.sort||0)-(b.sort||0));
     return all ? p : p.filter(x=>x.active!==false);
   }
   async function posts(all){
-    let p = await Store.list('posts');
-    if (!p.length && !(await Store.get('settings','seeded'))) p = DEFAULTS.posts;
+    let p = BOOT_DATA ? (BOOT_DATA.posts||[]).slice() : await Store.list('posts');
+    const seeded = BOOT_DATA ? BOOT_DATA.seeded : await Store.get('settings','seeded');
+    if (!p.length && !seeded) p = DEFAULTS.posts.slice();
     p.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
     return all ? p : p.filter(x=>x.published);
   }
@@ -168,13 +195,15 @@
   function contentDefaults(){ const o={}; (window.LM_CONTENT_SCHEMA||[]).forEach(g=>g.fields.forEach(([k,,,v])=>o[k]=v)); return o }
   async function content(force){
     if (CONTENT_CACHE && !force) return CONTENT_CACHE;
-    const [saved, media] = await Promise.all([Store.get('settings','content'), Store.list('media')]);
+    const [saved, media] = (BOOT_DATA && !force)
+      ? [BOOT_DATA.content, BOOT_DATA.media || []]
+      : await Promise.all([Store.get('settings','content'), Store.list('media')]);
     const m = Object.fromEntries(media.map(x=>[x.id, x.data]));
     const c = {...contentDefaults(), ...(saved||{})};
     for (const k in c){ if (typeof c[k]==='string' && c[k].startsWith('media:')){ const id=c[k].slice(6).split('?')[0]; c[k] = m[id] || contentDefaults()[k] } }
     CONTENT_CACHE = c; return c;
   }
-  function invalidateContent(){ CONTENT_CACHE=null }
+  function invalidateContent(){ clearBootCache() }
 
   // Next order window, for display (opens Friday, closes cutoff)
   function orderWindow(site, now=new Date()){
@@ -184,6 +213,6 @@
     return { open, close, sunday, isOpen: now >= open && now < close };
   }
 
-  window.LM = { DEFAULTS, content, contentDefaults, invalidateContent, orderWindow, weekendKey, nextCutoff, deliverySunday, fmtSunday, socKey, societies, invalidateSocieties,
+  window.LM = { DEFAULTS, applyBoot, hydrateFromCache, clearBootCache, content, contentDefaults, invalidateContent, orderWindow, weekendKey, nextCutoff, deliverySunday, fmtSunday, socKey, societies, invalidateSocieties,
     settings, products, posts, targetFor, progress, creditFor, placeOrder, settleWeekend, ymd };
 })();

@@ -95,6 +95,12 @@
         currentUser=await api('/auth/me');
         setTimeout(emit,0);
       },
+      async bootstrap(){
+        const data=await api('/bootstrap');
+        currentUser=data.user||null;
+        setTimeout(emit,0);
+        return data;
+      },
       async get(c,id){
         try{ return await api('/db/'+encodeURIComponent(c)+'/'+encodeURIComponent(id)); }
         catch(e){ if(e.status===404) return null; throw e; }

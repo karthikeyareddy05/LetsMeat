@@ -139,7 +139,7 @@
       if(conv.unread) Store.set('whatsappConversations', c, {unread:0}).catch(()=>{});
       const who = (user&&user.name) || conv.name || (user&&user.waProfileName) || '+'+c;
       setTimeout(()=>{
-        const h=$('#wahand'); if(h) h.onclick=async()=>{ await Store.set('whatsappConversations', c, {handover:!conv.handover}); toast(conv.handover?'Automation allowed again':'Automatic replies paused for this customer'); window.LM_route() };
+        const h=$('#wahand'); if(h) h.onclick=async()=>{ await Store.set('whatsappConversations', c, {handover:!conv.handover, ...(conv.handover?{lastEchoAt:0,lastAdminReplyAt:0}:{})}); toast(conv.handover?'Automation allowed again':'Automatic replies paused for this customer'); window.LM_route() };
         const o=$('#waorder'); if(o) o.onclick=()=>addOrderModal({phone:/^\d{10,15}$/.test(c)?c.slice(-10):'', name:(user&&user.name)||conv.name||(user&&user.waProfileName)||'', flat:(user&&user.flat)||''});
         const rf=$('#wareply'); if(rf) rf.onsubmit=async(e)=>{
           e.preventDefault();
