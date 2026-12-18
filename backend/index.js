@@ -69,6 +69,97 @@ app.use((req, res, next) => {
   next();
 });
 
+/* ---------------- WhatsApp Cloud API Webhook ----------------
+   Meta webhook routes are registered before express.json() so the raw
+   request body remains available for signature verification.
+*/
+const whatsappVerifyToken = process.env.WHATSAPP_VERIFY_TOKEN || '';
+const metaAppSecret = process.env.META_APP_SECRET || '';
+const whatsappAccessToken = process.env.WHATSAPP_ACCESS_TOKEN || '';
+const whatsappPhoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
+const whatsappGraphVersion = process.env.WHATSAPP_GRAPH_VERSION || 'v22.0';
+
+app.get('/api/webhooks/whatsapp', (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  if (mode === 'subscribe' && whatsappVerifyToken && token === whatsappVerifyToken) {
+    return res.status(200).type('text/plain').send(String(challenge || ''));
+  }
+  return res.sendStatus(403);
+});
+
+async function sendWhatsAppText(to, body) {
+  if (!whatsappAccessToken || !whatsappPhoneNumberId) {
+    console.warn('WhatsApp reply skipped: Cloud API credentials are not configured.');
+    return null;
+  }
+  const response = await fetch('https:' + '/' + '/' + 'graph.facebook.com/' + whatsappGraphVersion + '/' + whatsappPhoneNumberId + '/messages', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${whatsappAccessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { body } }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`WhatsApp API error (${response.status}): ${JSON.stringify(data)}`);
+  return data;
+}
+
+app.post('/api/webhooks/whatsapp', express.raw({ type: 'application/json', limit: '2mb' }), async (req, res) => {
+  const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+  if (!metaAppSecret) {
+    console.error('META_APP_SECRET is not configured.');
+    return res.sendStatus(503);
+  }
+
+  const signature = String(req.get('x-hub-signature-256') || '');
+  const expected = `sha256=${crypto.createHmac('sha256', metaAppSecret).update(rawBody).digest('hex')}`;
+  const a = Buffer.from(signature);
+  const b = Buffer.from(expected);
+
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.sendStatus(401);
+  }
+
+  let payload;
+  try { payload = JSON.parse(rawBody.toString('utf8')); }
+  catch { return res.sendStatus(400); }
+  // Acknowledge promptly; Meta retries webhook deliveries that are not acknowledged.
+  res.sendStatus(200);
+
+  try {
+    if (payload.object !== 'whatsapp_business_account' || !db) return;
+    for (const entry of payload.entry || []) {
+      for (const change of entry.changes || []) {
+        if (change.field !== 'messages') continue;
+        const value = change.value || {};
+        for (const message of value.messages || []) {
+          if (!message.id || !message.from) continue;
+          const seen = await db.collection('whatsappMessages').updateOne(
+            { _id: message.id },
+            { $setOnInsert: { from: message.from, type: message.type || 'unknown', receivedAt: Date.now(), payload: message } },
+            { upsert: true }
+          );
+          if (!seen.upsertedCount) continue;
+          const incomingText = String(message.text?.body || '').trim();
+          const reply = incomingText.toLowerCase() === 'hi' || incomingText.toLowerCase() === 'hello'
+            ? "Welcome to Let's Meat! 🥩\nWe're here to help with your mutton order. Please reply MENU to see how ordering works."
+            : "Thanks for contacting Let's Meat! 🥩 Our WhatsApp ordering service is being set up. Please try again shortly or place your order through our website.";
+          await sendWhatsAppText(message.from, reply);
+        }
+        for (const status of value.statuses || []) {
+          if (status.id) await db.collection('whatsappMessageStatuses').updateOne(
+            { _id: `${status.id}:${status.status}` },
+            { $setOnInsert: { messageId: status.id, status: status.status, recipientId: status.recipient_id || '', timestamp: status.timestamp || '', receivedAt: Date.now() } },
+            { upsert: true }
+          );
+        }
+      }
+    }
+  } catch (error) {
+    console.error('WhatsApp webhook processing failed:', error.message);
+  }
+});
+
 app.use(express.json({ limit: '4mb' }));
 app.use(cookieParser());
 
