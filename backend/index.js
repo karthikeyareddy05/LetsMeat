@@ -134,22 +134,8 @@ const sendWhatsAppOtp = (to, code) => graphSend({
   },
 });
 
-// Claims the right to auto-reply to this number. Returns false if a human has taken over,
-// or if we already auto-replied within the cooldown window.
-async function claimAutoReply(from) {
-  const now = Date.now();
-  try {
-    const r = await db.collection('whatsappConversations').updateOne(
-      { _id: from, handover: { $ne: true }, $or: [{ lastAutoReplyAt: { $exists: false } }, { lastAutoReplyAt: { $lt: now - autoReplyCooldownMs } }] },
-      { $set: { lastAutoReplyAt: now } },
-      { upsert: true }
-    );
-    return Boolean(r.upsertedCount || r.modifiedCount);
-  } catch (err) {
-    if (err?.code === 11000) return false; // conversation exists but is on handover or in cooldown
-    throw err;
-  }
-}
+// Bot conversation idle timeout (2 hours).
+const BOT_SESSION_TTL_MS = 2 * 3600_000;
 
 /* ---- Customers and conversations (shared MongoDB collections: users, whatsappConversations, whatsappMessages) ---- */
 const HUMAN_ACTIVE_MS = 24 * 3600_000; // no auto-reply for 24h after a person answered from the Business app
@@ -260,37 +246,300 @@ async function storeEchoMessage(echo, contacts = []) {
   );
 }
 
-// Records a message our own server sent (the automatic reply) so the admin thread shows it.
-async function storeAutoReplyMessage(wamid, phone, text) {
-  if (!wamid) return;
+// Records an outbound message sent by our server (auto-reply/bot or admin web inbox).
+async function recordOutboundMessage({ wamid, convId, text, via, previewPrefix, extraConv = {} }) {
   const now = Date.now();
+  const msgId = wamid || `out_${now}_${crypto.randomBytes(4).toString('hex')}`;
   await db.collection('whatsappMessages').updateOne(
-    { _id: wamid },
-    { $setOnInsert: { direction: 'out', via: 'auto_reply', phone, to: phone, type: 'text', text: String(text).slice(0, 500), receivedAt: now, payload: {}, done: true } },
+    { _id: msgId },
+    { $setOnInsert: { direction: 'out', via, phone: convId, to: convId, type: 'text', text: String(text).slice(0, 1000), receivedAt: now, payload: {}, done: true } },
     { upsert: true }
   );
   await db.collection('whatsappConversations').updateOne(
-    { _id: phone },
-    { $set: { lastMessageAt: now, lastMessagePreview: 'Auto-reply: ' + String(text).slice(0, 200), lastDirection: 'out' } }
+    { _id: convId },
+    {
+      $set: { phone: convId, lastMessageAt: now, lastMessagePreview: `${previewPrefix}${String(text).slice(0, 200)}`, lastDirection: 'out', ...extraConv },
+      $setOnInsert: { createdAt: now, handover: false },
+    },
+    { upsert: true }
   );
+  return msgId;
 }
 
-// Optional, best-effort automatic reply. Runs after the webhook has been acknowledged.
+async function listActiveProducts() {
+  const docs = await db.collection('products').find({}).toArray();
+  const byId = new Map();
+  for (const [id, p] of Object.entries(DEFAULT_PRODUCTS)) {
+    byId.set(id, { id, name: p.name, price: p.price, sort: 0, active: true });
+  }
+  for (const d of docs) {
+    const id = String(d._id);
+    const prev = byId.get(id) || {};
+    const price = Number(d.price ?? d.pricePerKg ?? prev.price);
+    byId.set(id, { id, name: String(d.name || prev.name || id), price, sort: Number(d.sort ?? 99), active: d.active !== false });
+  }
+  return [...byId.values()]
+    .filter((p) => p.active && Number.isFinite(p.price) && p.price > 0)
+    .sort((a, b) => (a.sort - b.sort) || a.name.localeCompare(b.name));
+}
+
+async function searchSocieties(query, limit = 5) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return [];
+  const [hiddenDocs, customDocs] = await Promise.all([
+    db.collection('communityOverrides').find({ hidden: true }, { projection: { _id: 1 } }).toArray(),
+    db.collection('customSocieties').find({}).toArray(),
+  ]);
+  const hidden = new Set(hiddenDocs.map((d) => String(d._id)));
+  const all = [];
+  for (const [key, s] of baseSocieties) {
+    if (!hidden.has(key)) all.push({ key, ...s });
+  }
+  for (const c of customDocs) {
+    const key = String(c._id);
+    if (!hidden.has(key)) all.push({ key, name: String(c.name || ''), area: String(c.area || ''), district: String(c.district || '') });
+  }
+  const tokens = q.split(/\s+/).filter(Boolean);
+  const scored = [];
+  for (const s of all) {
+    const hay = `${s.name} ${s.area} ${s.district}`.toLowerCase();
+    if (s.name.toLowerCase() === q) { scored.push({ s, score: 100 }); continue; }
+    if (s.name.toLowerCase().includes(q)) { scored.push({ s, score: 80 }); continue; }
+    if (tokens.every((t) => hay.includes(t))) { scored.push({ s, score: 60 }); continue; }
+  }
+  scored.sort((a, b) => b.score - a.score || a.s.name.localeCompare(b.s.name));
+  return scored.slice(0, limit).map((x) => x.s);
+}
+
+function parseWeightKg(text) {
+  const t = String(text || '').trim().toLowerCase();
+  const gMatch = t.match(/^(\d+(?:\.\d+)?)\s*(g|gm|gms|grams?)$/);
+  if (gMatch) return Number(gMatch[1]) / 1000;
+  const kgMatch = t.match(/^(\d+(?:\.\d+)?)\s*(kg|kgs|kilo|kilos)?$/);
+  if (kgMatch) return Number(kgMatch[1]);
+  return NaN;
+}
+
+// Continuous multi-step WhatsApp ordering conversation. Runs after the webhook has been acknowledged.
 async function autoReplyTo(message) {
-  // Only plain text messages are auto-answered. Images, audio, stickers, reactions,
-  // interactive replies etc. are stored but never trigger an automatic reply.
-  if (!autoReplyEnabled || message.type !== 'text' || !digitsOnly(message.from)) return; // needs a phone number to send to
+  if (!autoReplyEnabled || message.type !== 'text' || !digitsOnly(message.from)) return;
   const sentAtMs = Number(message.timestamp) * 1000;
   if (Number.isFinite(sentAtMs) && Date.now() - sentAtMs > MAX_INBOUND_AGE_MS) return;
-  // A person has been answering this customer from the Business app: stay out of the way.
-  const conv = await db.collection('whatsappConversations').findOne({ _id: digitsOnly(message.from) });
-  if (conv?.lastEchoAt && Date.now() - conv.lastEchoAt < HUMAN_ACTIVE_MS) return;
-  if (!(await claimAutoReply(digitsOnly(message.from)))) return;
 
-  const reply = (process.env.WHATSAPP_WELCOME_TEXT || '').trim() ||
-    "Welcome to Let's Meat! 🥩 Tell us what you'd like, the quantity in kg, and your apartment community. Our team will confirm your order here shortly.";
-  const sent = await sendWhatsAppText(message.from, reply);
-  await storeAutoReplyMessage(sent?.messages?.[0]?.id, digitsOnly(message.from), reply).catch((e) => console.error('Could not record auto-reply:', e.message));
+  const convId = digitsOnly(message.from);
+  const conv = await db.collection('whatsappConversations').findOne({ _id: convId });
+  if (conv?.handover) return;
+  const lastHuman = Math.max(conv?.lastEchoAt || 0, conv?.lastAdminReplyAt || 0);
+  if (lastHuman && Date.now() - lastHuman < HUMAN_ACTIVE_MS) return;
+
+  const rawText = String(message.text?.body || '').trim();
+  const lower = rawText.toLowerCase();
+  const uid = customerUid(convId);
+  const user = (await db.collection('users').findOne({ _id: uid })) || {};
+
+  const sendAndRecord = async (replyText, botState) => {
+    const sent = await sendWhatsAppText(message.from, replyText);
+    await recordOutboundMessage({
+      wamid: sent?.messages?.[0]?.id,
+      convId,
+      text: replyText,
+      via: 'auto_reply',
+      previewPrefix: 'Bot: ',
+      extraConv: { lastAutoReplyAt: Date.now(), botState },
+    }).catch((e) => console.error('Could not record bot reply:', e.message));
+  };
+
+  // Handover to human on request
+  if (/^(human|agent|help|support|talk to human|call)$/i.test(lower)) {
+    const sent = await sendWhatsAppText(message.from, "Got it! A team member will reply to you here shortly.");
+    await recordOutboundMessage({
+      wamid: sent?.messages?.[0]?.id,
+      convId,
+      text: "Got it! A team member will reply to you here shortly.",
+      via: 'auto_reply',
+      previewPrefix: 'Bot: ',
+      extraConv: { handover: true, botState: null },
+    }).catch(() => {});
+    return;
+  }
+
+  let state = conv?.botState;
+  const expired = !state || !state.updatedAt || (Date.now() - state.updatedAt > BOT_SESSION_TTL_MS);
+  const wantsRestart = /^(hi|hello|hey|menu|order|start|restart|reset|cancel)$/i.test(lower)
+    || lower.includes('would like to place an order')
+    || lower.includes('start ordering');
+
+  if (expired || wantsRestart) {
+    if (lower === 'cancel') {
+      await sendAndRecord("Order cancelled. Reply MENU anytime to start a fresh order.", null);
+      return;
+    }
+    const products = await listActiveProducts();
+    const menuLines = products.map((p, i) => `${i + 1}. *${p.name}* — ₹${p.price}/kg`).join('\n');
+    const welcome = (process.env.WHATSAPP_WELCOME_TEXT || '').trim() || "Welcome to Let's Meat! 🥩";
+    const replyText = `${welcome}\n\n*This Sunday's cuts:*\n${menuLines}\n\nReply with the *number or cut name* you'd like (or reply *HUMAN* to chat with our team).`;
+    await sendAndRecord(replyText, { step: 'cut', draft: {}, updatedAt: Date.now() });
+    return;
+  }
+
+  const draft = { ...(state.draft || {}) };
+
+  if (state.step === 'cut') {
+    const products = await listActiveProducts();
+    const idx = /^\d+$/.test(lower) ? Number(lower) - 1 : -1;
+    const picked = (idx >= 0 && idx < products.length)
+      ? products[idx]
+      : products.find((p) => p.name.toLowerCase() === lower || p.name.toLowerCase().includes(lower) || lower.includes(p.id.toLowerCase()));
+    if (!picked) {
+      const menuLines = products.map((p, i) => `${i + 1}. *${p.name}* — ₹${p.price}/kg`).join('\n');
+      await sendAndRecord(`Please reply with a valid cut number or name:\n${menuLines}`, { ...state, updatedAt: Date.now() });
+      return;
+    }
+    draft.productId = picked.id;
+    draft.productName = picked.name;
+    draft.pricePerKg = picked.price;
+    const site = await loadSite();
+    const weights = (site.weights || DEFAULT_SITE.weights).join(', ');
+    await sendAndRecord(`Great choice: *${picked.name}* (₹${picked.price}/kg).\n\nHow many *kg* would you like? (e.g. ${weights})`, { step: 'weight', draft, updatedAt: Date.now() });
+    return;
+  }
+
+  if (state.step === 'weight') {
+    const w = parseWeightKg(rawText);
+    if (!Number.isFinite(w) || w < 0.25 || w > 20) {
+      await sendAndRecord("Please enter a valid weight between 0.25 kg and 20 kg (e.g. *1*, *1.5*, *2*, or *500g*).", { ...state, updatedAt: Date.now() });
+      return;
+    }
+    draft.weightKg = Math.round(w * 100) / 100;
+    const savedSoc = user.societyKey && user.societyName ? `\n\nReply *1* for *${user.societyName}*, or type your apartment community name.` : '\n\nWhich *apartment community* is this for?';
+    await sendAndRecord(`Got it: *${draft.weightKg} kg* of *${draft.productName}*.${savedSoc}`, { step: 'community', draft, updatedAt: Date.now() });
+    return;
+  }
+
+  if (state.step === 'community') {
+    if (lower === '1' && user.societyKey && user.societyName) {
+      draft.societyKey = user.societyKey;
+      draft.societyName = user.societyName;
+      const flatPrompt = user.flat ? `Reply *1* for *${user.flat}*, or type your Tower & Flat number.` : `What is your *Tower & Flat number*?`;
+      await sendAndRecord(`Community: *${draft.societyName}*.\n\n${flatPrompt}`, { step: 'flat', draft, updatedAt: Date.now() });
+      return;
+    }
+    const matches = await searchSocieties(rawText, 5);
+    if (matches.length === 1 || (matches.length > 1 && matches[0].name.toLowerCase() === lower)) {
+      draft.societyKey = matches[0].key;
+      draft.societyName = matches[0].name;
+      const flatPrompt = user.flat ? `Reply *1* for *${user.flat}*, or type your Tower & Flat number.` : `What is your *Tower & Flat number*?`;
+      await sendAndRecord(`Community: *${draft.societyName}*.\n\n${flatPrompt}`, { step: 'flat', draft, updatedAt: Date.now() });
+      return;
+    }
+    if (matches.length > 1) {
+      draft.societyChoices = matches.map((m) => ({ key: m.key, name: m.name, area: m.area }));
+      const list = matches.map((m, i) => `${i + 1}. *${m.name}*${m.area ? ` (${m.area})` : ''}`).join('\n');
+      await sendAndRecord(`We found multiple matches — reply with a number:\n${list}`, { step: 'community_pick', draft, updatedAt: Date.now() });
+      return;
+    }
+    if (lower === 'other' && draft.pendingCommunityName) {
+      draft.societyKey = 'other';
+      draft.societyName = draft.pendingCommunityName;
+      delete draft.pendingCommunityName;
+      const flatPrompt = user.flat ? `Reply *1* for *${user.flat}*, or type your Tower & Flat number.` : `What is your *Tower & Flat number*?`;
+      await sendAndRecord(`Community: *${draft.societyName}*.\n\n${flatPrompt}`, { step: 'flat', draft, updatedAt: Date.now() });
+      return;
+    }
+    draft.pendingCommunityName = rawText.slice(0, 120);
+    await sendAndRecord(`We couldn't match "${draft.pendingCommunityName}" in our community list. Please type your apartment name again, or reply *OTHER* to use "${draft.pendingCommunityName}" as entered.`, { ...state, draft, updatedAt: Date.now() });
+    return;
+  }
+
+  if (state.step === 'community_pick') {
+    const choices = draft.societyChoices || [];
+    const idx = /^\d+$/.test(lower) ? Number(lower) - 1 : -1;
+    const picked = (idx >= 0 && idx < choices.length) ? choices[idx] : null;
+    if (!picked) {
+      const list = choices.map((m, i) => `${i + 1}. *${m.name}*${m.area ? ` (${m.area})` : ''}`).join('\n');
+      await sendAndRecord(`Please reply with a number from 1 to ${choices.length}:\n${list}`, { ...state, updatedAt: Date.now() });
+      return;
+    }
+    draft.societyKey = picked.key;
+    draft.societyName = picked.name;
+    delete draft.societyChoices;
+    const flatPrompt = user.flat ? `Reply *1* for *${user.flat}*, or type your Tower & Flat number.` : `What is your *Tower & Flat number*?`;
+    await sendAndRecord(`Community: *${draft.societyName}*.\n\n${flatPrompt}`, { step: 'flat', draft, updatedAt: Date.now() });
+    return;
+  }
+
+  if (state.step === 'flat') {
+    const flatVal = (lower === '1' && user.flat) ? user.flat : rawText.slice(0, 80);
+    if (!flatVal) {
+      await sendAndRecord("Please enter your *Tower & Flat number* (e.g. Tower B 402).", { ...state, updatedAt: Date.now() });
+      return;
+    }
+    draft.flat = flatVal;
+    const site = await loadSite();
+    const slots = site.slots || DEFAULT_SITE.slots;
+    const slotList = slots.map((s, i) => `${i + 1}. ${s}`).join('\n');
+    await sendAndRecord(`Flat: *${draft.flat}*.\n\nPick a *Sunday delivery slot* (reply 1–${slots.length}):\n${slotList}`, { step: 'slot', draft, updatedAt: Date.now() });
+    return;
+  }
+
+  if (state.step === 'slot') {
+    const site = await loadSite();
+    const slots = site.slots || DEFAULT_SITE.slots;
+    const idx = /^\d+$/.test(lower) ? Number(lower) - 1 : -1;
+    const picked = (idx >= 0 && idx < slots.length) ? slots[idx] : slots.find((s) => s.toLowerCase().includes(lower));
+    if (!picked) {
+      const slotList = slots.map((s, i) => `${i + 1}. ${s}`).join('\n');
+      await sendAndRecord(`Please reply with a slot number (1–${slots.length}):\n${slotList}`, { ...state, updatedAt: Date.now() });
+      return;
+    }
+    draft.slot = picked;
+    draft.weekend = nextSundayIst();
+    const subtotal = Math.round(draft.pricePerKg * draft.weightKg);
+    const summary = `*Order Summary*\n• Cut: *${draft.productName}* (${draft.weightKg} kg)\n• Total: *₹${subtotal}*\n• Community: ${draft.societyName}\n• Flat: ${draft.flat}\n• Delivery: ${draft.slot} (${draft.weekend})\n\nReply *YES* to confirm your order, or *RESTART* to change.`;
+    await sendAndRecord(summary, { step: 'confirm', draft, updatedAt: Date.now() });
+    return;
+  }
+
+  if (state.step === 'confirm') {
+    if (/^(yes|y|confirm|ok|sure)$/i.test(lower)) {
+      const name = String(user.name || user.waProfileName || prettyPhone(convId)).slice(0, 120);
+      const phone = prettyPhone(convId).replace(/\s+/g, '');
+      const created = await insertOrder({
+        uid,
+        fields: {
+          email: user.email || '',
+          name,
+          phone,
+          flat: draft.flat,
+          productId: draft.productId,
+          productName: draft.productName,
+          societyKey: draft.societyKey,
+          societyName: draft.societyName,
+          slot: draft.slot,
+          weekend: draft.weekend,
+          notes: 'Ordered via WhatsApp',
+          source: 'whatsapp',
+        },
+        pricePerKg: draft.pricePerKg,
+        weightKg: draft.weightKg,
+        useWallet: false,
+        decide: () => ({ status: 'confirmed', payment: { method: 'whatsapp', status: 'pending' } }),
+      });
+      await db.collection('users').updateOne(
+        { _id: uid },
+        { $set: { societyKey: draft.societyKey, societyName: draft.societyName, flat: draft.flat, lastOrderAt: Date.now() } },
+        { upsert: true }
+      );
+      const shortId = created.id.slice(-6).toUpperCase();
+      await sendAndRecord(`Order *#${shortId}* confirmed! 🥩\nWe'll deliver *${draft.weightKg} kg ${draft.productName}* on *${draft.weekend}* (${draft.slot}) to *${draft.flat}, ${draft.societyName}*.\n\nReply *MENU* anytime to place another order, or *HUMAN* to speak with our team.`, null);
+      return;
+    }
+    if (/^(no|n)$/i.test(lower)) {
+      await sendAndRecord("No problem — order not placed. Reply *MENU* anytime to start again.", null);
+      return;
+    }
+    await sendAndRecord("Please reply *YES* to confirm your order, or *RESTART* to start over.", { ...state, updatedAt: Date.now() });
+  }
 }
 
 app.post('/api/webhooks/whatsapp', express.raw({ type: 'application/json', limit: '2mb' }), async (req, res) => {
@@ -771,7 +1020,9 @@ async function insertOrder({ uid, fields, pricePerKg, weightKg, useWallet, decid
           createdAt: Date.now(),
         }, { session });
       }
-      await db.collection('progress').updateOne({ _id: `${order.weekend}_${order.societyKey}` }, { $inc: { kg: weightKg, orders: 1 } }, { upsert: true, session });
+      if (order.societyKey && order.societyKey !== 'other') {
+        await db.collection('progress').updateOne({ _id: `${order.weekend}_${order.societyKey}` }, { $inc: { kg: weightKg, orders: 1 } }, { upsert: true, session });
+      }
       created = { id, ...order };
     }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
   } finally {
@@ -829,6 +1080,32 @@ app.post('/api/orders', requireDb, requireUser, asyncHandler(async (req, res) =>
   res.json(created);
 }));
 
+/* ---- Admin: send a WhatsApp reply directly from the Admin Inbox ---- */
+app.post('/api/admin/whatsapp/reply', requireDb, requireAdmin, asyncHandler(async (req, res) => {
+  if (!whatsappConfigured) {
+    return res.status(503).json({ error: 'WhatsApp Cloud API credentials are not configured.' });
+  }
+  const convId = digitsOnly(req.body?.convId);
+  const text = String(req.body?.text || '').trim();
+  if (!/^\d{10,15}$/.test(convId)) {
+    return res.status(400).json({ error: 'A valid customer phone number is required to reply.' });
+  }
+  if (!text || text.length > 2000) {
+    return res.status(400).json({ error: 'Enter a message (up to 2000 characters).' });
+  }
+  const sent = await sendWhatsAppText(convId, text);
+  const wamid = sent?.messages?.[0]?.id || '';
+  await recordOutboundMessage({
+    wamid,
+    convId,
+    text,
+    via: 'admin_web',
+    previewPrefix: 'You: ',
+    extraConv: { lastAdminReplyAt: Date.now(), handover: true, unread: 0, botState: null },
+  });
+  res.json({ ok: true, id: wamid });
+}));
+
 /* ---- Admin: record a CONFIRMED order (for example after confirming it with the customer on WhatsApp) ---- */
 const ORDER_SOURCES = new Set(['whatsapp', 'phone', 'other']);
 const PAYMENT_STATUSES = new Set(['pending', 'paid', 'cod']);
@@ -883,6 +1160,32 @@ app.post('/api/admin/orders', requireDb, requireAdmin, asyncHandler(async (req, 
     { upsert: true }
   );
   res.json(created);
+}));
+
+/* ---- Admin: send a WhatsApp reply directly from the Admin Inbox ---- */
+app.post('/api/admin/whatsapp/reply', requireDb, requireAdmin, asyncHandler(async (req, res) => {
+  if (!whatsappConfigured) {
+    return res.status(503).json({ error: 'WhatsApp Cloud API credentials are not configured.' });
+  }
+  const convId = digitsOnly(req.body?.convId);
+  const text = String(req.body?.text || '').trim();
+  if (!/^\d{10,15}$/.test(convId)) {
+    return res.status(400).json({ error: 'A valid customer phone number is required to reply.' });
+  }
+  if (!text || text.length > 2000) {
+    return res.status(400).json({ error: 'Enter a message (up to 2000 characters).' });
+  }
+  const sent = await sendWhatsAppText(convId, text);
+  const wamid = sent?.messages?.[0]?.id || '';
+  await recordOutboundMessage({
+    wamid,
+    convId,
+    text,
+    via: 'admin_web',
+    previewPrefix: 'You: ',
+    extraConv: { lastAdminReplyAt: Date.now(), handover: true, unread: 0, botState: null },
+  });
+  res.json({ ok: true, id: wamid });
 }));
 
 /* ---------------- Role-Based Collection Access ---------------- */

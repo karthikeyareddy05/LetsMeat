@@ -71,6 +71,7 @@
         localStorage.setItem(AKEY, JSON.stringify(currentUser)); emit(); return currentUser;
       },
       async signOut(){ currentUser=null; localStorage.removeItem(AKEY); emit() },
+      async replyWhatsapp(){ throw new Error('WhatsApp Cloud API is only available with the backend server.'); },
       async resetDemo(){ localStorage.removeItem(KEY); load(); }
     };
   }
@@ -115,6 +116,7 @@
       async signOut(){ await api('/auth/logout',{method:'POST'}); currentUser=null; emit() },
       async placeOrder(order){ return api('/orders',{method:'POST',body:JSON.stringify(order)}) },
       async adminCreateOrder(order){ return api('/admin/orders',{method:'POST',body:JSON.stringify(order)}) },
+      async replyWhatsapp(convId,text){ return api('/admin/whatsapp/reply',{method:'POST',body:JSON.stringify({convId,text})}) },
       async resetDemo(){ return }
     };
   }

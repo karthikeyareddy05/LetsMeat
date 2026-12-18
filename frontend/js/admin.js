@@ -141,6 +141,21 @@
       setTimeout(()=>{
         const h=$('#wahand'); if(h) h.onclick=async()=>{ await Store.set('whatsappConversations', c, {handover:!conv.handover}); toast(conv.handover?'Automation allowed again':'Automatic replies paused for this customer'); window.LM_route() };
         const o=$('#waorder'); if(o) o.onclick=()=>addOrderModal({phone:/^\d{10,15}$/.test(c)?c.slice(-10):'', name:(user&&user.name)||conv.name||(user&&user.waProfileName)||'', flat:(user&&user.flat)||''});
+        const rf=$('#wareply'); if(rf) rf.onsubmit=async(e)=>{
+          e.preventDefault();
+          const inp=$('#wareplytxt'), btn=$('#wareplybtn');
+          const text=(inp.value||'').trim();
+          if(!text) return;
+          btn.disabled=true; btn.textContent='Sending…';
+          try{
+            await Store.replyWhatsapp(c, text);
+            toast('Sent on WhatsApp');
+            window.LM_route();
+          }catch(err){
+            toast(err.message);
+            btn.disabled=false; btn.textContent='Send';
+          }
+        };
         const box=$('#wathread'); if(box) box.scrollTop=box.scrollHeight;
       });
       thread = `<div class="panel" style="flex:1;min-width:300px">
@@ -150,9 +165,10 @@
             <button class="btn btn-line btn-sm" id="wahand">${conv.handover?'Resume automation':'Pause auto-replies'}</button></div></div>
         ${conv.handover?'<p class="small" style="color:var(--maroon)">Human handover is on: no automatic replies are sent to this customer.</p>':''}
         <div id="wathread" style="max-height:460px;overflow:auto;background:#F6EFE3;border-radius:14px;padding:14px;margin-top:12px;display:flex;flex-direction:column;gap:8px">
-          ${msgs.map(m=>`<div style="align-self:${m.direction==='out'?'flex-end':'flex-start'};max-width:78%;background:${m.direction==='out'?'#DCF8C6':'#fff'};border-radius:12px;padding:8px 12px;box-shadow:0 1px 2px rgba(0,0,0,.08)"><div style="white-space:pre-wrap;word-break:break-word">${esc(m.text||'['+m.type+']')}</div><small class="muted">${m.direction==='out'?'You (Business app) · ':''}${ago(m.receivedAt)}</small></div>`).join('') || '<p class="muted">No messages stored yet.</p>'}
+          ${msgs.map(m=>`<div style="align-self:${m.direction==='out'?'flex-end':'flex-start'};max-width:78%;background:${m.direction==='out'?'#DCF8C6':'#fff'};border-radius:12px;padding:8px 12px;box-shadow:0 1px 2px rgba(0,0,0,.08)"><div style="white-space:pre-wrap;word-break:break-word">${esc(m.text||'['+m.type+']')}</div><small class="muted">${m.direction==='out'?(m.via==='auto_reply'?'Bot · ':m.via==='admin_web'?'You (Admin) · ':'You (Business app) · '):''}${ago(m.receivedAt)}</small></div>`).join('') || '<p class="muted">No messages stored yet.</p>'}
         </div>
-        <p class="small muted mt1">Replies are sent from your WhatsApp Business app (tap “Reply in WhatsApp”). Messages you send there appear here once Meta Coexistence is connected.</p></div>`;
+        ${/^\d{10,15}$/.test(c)?`<form id="wareply" class="flex mt2" style="gap:8px"><input class="inp" id="wareplytxt" placeholder="Type a WhatsApp reply…" maxlength="2000" style="flex:1" required><button class="btn btn-wa" id="wareplybtn" type="submit">Send</button></form>`:''}
+        <p class="small muted mt1">Sending a reply from here pauses the bot for this customer automatically (click “Resume automation” above to re-enable).</p></div>`;
     }
     return `<h2>WhatsApp inbox</h2><p class="sub">${convs.length} conversations · ${convs.reduce((s,x)=>s+(x.unread||0),0)} unread. Opening a chat does not create an order; use “Add confirmed order” once you have confirmed it.</p>
       <div class="flex" style="align-items:flex-start;gap:16px;flex-wrap:wrap">
