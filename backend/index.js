@@ -287,7 +287,9 @@ app.post('/api/auth/otp/verify', authLimiter, requireDb, asyncHandler(async (req
     return res.status(401).json({ error: 'Wrong code. Please try again.' });
   }
   await db.collection('otpCodes').deleteOne({ phone });
-  const u = { uid: 'p_91' + phone, phone: '+91' + phone, email: '', name: '', provider: 'phone', role: 'customer' };
+  const uid = 'p_91' + phone;
+  const prof = await db.collection('users').findOne({ _id: uid });
+  const u = { uid, phone: '+91' + phone, email: '', name: prof?.name || '', provider: 'phone', role: 'customer' };
   res.cookie('lm_session', jwt.sign(u, jwtSecret, { expiresIn: '30d' }), cookieOptions(30 * 864e5));
   res.json(u);
 }));
@@ -297,7 +299,15 @@ app.post('/api/auth/logout', (_req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/auth/me', (req, res) => res.json(tokenUser(req) || null));
+app.get('/api/auth/me', asyncHandler(async (req, res) => {
+  const u = tokenUser(req);
+  if (!u) return res.json(null);
+  if (db && u.role === 'customer' && !u.name) {
+    const prof = await db.collection('users').findOne({ _id: u.uid });
+    if (prof?.name) u.name = prof.name;
+  }
+  res.json(u);
+}));
 
 /* ---------------- Server-side Order Placement ---------------- */
 app.post('/api/orders', requireDb, requireUser, asyncHandler(async (req, res) => {

@@ -67,12 +67,13 @@
     return `<header class="nav ${onDark?'on-dark':''}"><div class="wrap">
       <a class="brand" href="#/"><span class="logo">L</span><span><b>${esc(CFG.brand)}</b><small>${esc(CFG.tagline)}</small></span></a>
       <nav class="nav-links" id="navlinks">
-        <a href="#/#how">How it works</a><a href="#/#cuts">Cuts</a><a href="#/#fresh">Freshness</a><a href="#/#community-buying">Community buying</a><a href="#/blog">Journal</a>
-        ${u&&!admin?'<a class="mob-only" href="#/account">My orders & wallet</a>':''}${u?'':'<a class="mob-only" href="#/login">Sign in</a>'}
+        ${u&&!admin
+          ? `<a href="#/">Home</a><a href="#/order">Order Sunday</a><a href="#/account">My orders &amp; wallet</a><a href="#/blog">Journal</a>`
+          : `<a href="#/">Home</a><a href="#/#how">How it works</a><a href="#/#cuts">Cuts</a><a href="#/#fresh">Freshness</a><a href="#/#community-buying">Community buying</a><a href="#/blog">Journal</a><a class="mob-only" href="#/login">Sign in</a>`}
       </nav>
       <div class="nav-right">
         ${u ? (admin ? `<a class="chip" href="#/admin"><span class="av">A</span>Admin</a>`
-                     : `<a class="chip" href="#/account"><span class="av">${esc((u.name||u.phone||u.email||'U')[0].toUpperCase())}</span>${esc((u.name||'').split(' ')[0]||'Account')}</a>`)
+                     : `<a class="chip" href="#/account"><span class="av">${esc(((u.name||u.email||'').trim().replace(/[^A-Za-z]/g,'')[0]||'U').toUpperCase())}</span>${esc((u.name||'').trim().split(' ')[0]||'My Account')}</a>`)
             : `<a class="chip" href="#/login" style="${onDark?'background:transparent;color:#F3EADB;border-color:rgba(243,234,219,.35)':''}">Sign in</a>`}
         <button class="burger" aria-label="Menu" onclick="document.getElementById('navlinks').classList.toggle('open')">☰</button>
       </div></div></header>`;
@@ -188,9 +189,64 @@
     </div>`;
   }
 
+  function cutsGrid(prods, u){
+    return `<div class="cuts">${prods.map(p=>`
+      <div class="cut">${safeUrl(p.image)?`<div class="cut-img" style="background-image:url('${esc(safeUrl(p.image))}')"></div>`:''}<div class="tag"><span>${esc(C.cutsTag)}</span><span class="dot"></span></div>
+        <h3>${esc(p.name)}</h3><div class="sub">${esc(p.tagline)}</div><p>${esc(p.desc)}</p>
+        <div class="best"><b>Best for:</b> ${esc(p.bestFor)}</div>
+        <div class="foot"><div class="price">${rs(p.price)}<small>PER KG</small></div><a class="res" href="${u&&!Store.isAdmin()?`#/order?p=${esc(p.id)}`:'#/login'}" onclick="if(!window.Store.user||window.Store.isAdmin())sessionStorage.setItem('lm_after','#/order?p=${esc(p.id)}')">Reserve →</a></div></div>`).join('')}</div>`;
+  }
+
+  async function pageUserHome(u, profile, site, prods){
+    const prof = profile || {};
+    const first = (prof.name || u.name || '').trim().split(' ')[0];
+    const wallet = Math.max(0, Number(prof.wallet)||0);
+    const [orders, progHtml] = await Promise.all([
+      Store.where('orders', 'uid', u.uid).then(a=>a.sort((x,y)=>(y.createdAt||0)-(x.createdAt||0))).catch(()=>[]),
+      prof.societyKey ? progressCard(prof.societyKey) : Promise.resolve('')
+    ]);
+    app().innerHTML = shell(`
+    <section class="page-head" style="padding-bottom:32px"><div class="wrap">
+      <div class="split" style="align-items:flex-end">
+        <div>
+          <p class="eyebrow m">Welcome back${first?', '+esc(first):''}</p>
+          <h1 style="font-size:clamp(34px,4.8vw,52px);margin-bottom:6px">Ready for <span class="it maroon">Sunday</span>?</h1>
+          <p class="muted" style="margin:0">${prof.societyName?`${esc(prof.societyName)}${prof.flat?' · '+esc(prof.flat):''}`:'Complete your community & flat details in Account to start ordering.'}</p>
+        </div>
+        <div class="flex" style="align-items:center">
+          <div class="box" style="padding:10px 16px"><span class="small muted">Wallet</span> <b class="serif" style="font-size:20px;margin-left:6px">${rs(wallet)}</b></div>
+          <a class="btn btn-gold" href="#/order">Order for Sunday →</a>
+          <a class="btn btn-line" href="#/account">My orders</a>
+        </div>
+      </div>
+    </div></section>
+
+    <section style="padding-top:16px"><div class="wrap two" style="align-items:start">
+      ${windowCard(site)}
+      <div>${progHtml || `<div class="cb"><p class="eyebrow">Community buying</p><h3>Pick your gated community</h3><p class="small muted">Add your apartment or villa in your account to track this weekend's community target and earn wallet credit.</p><a class="btn btn-gold btn-sm mt2" href="#/account">Set community →</a></div>`}</div>
+    </div></section>
+
+    <section id="cuts" style="padding-top:16px"><div class="wrap">
+      <div class="split"><div><p class="eyebrow m">${esc(C.cutsEyebrow)}</p><h2>${esc(C.cutsTitle)} <span class="it maroon">${esc(C.cutsTitleItalic)}</span>.</h2></div>
+        <p class="muted small" style="max-width:360px">${esc(C.cutsText)}</p></div>
+      ${cutsGrid(prods, u)}
+      <p class="weights-note">Available in ${site.weights.map(kg).join(' · ')}</p>
+    </div></section>
+
+    ${orders.length ? `<section style="padding-top:0"><div class="wrap">
+      <div class="split"><div><p class="eyebrow m">Recent orders</p><h2 style="font-size:clamp(26px,3.2vw,36px)">Your Sunday <span class="it maroon">history</span></h2></div><a class="btn btn-line btn-sm" href="#/account">View all (${orders.length})</a></div>
+      <div class="box mt2">${orders.slice(0,3).map(o=>`<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--line)">
+        <div><b>${esc(o.productName)}</b> · ${kg(o.weightKg)} <span class="muted small">· ${esc(LM.fmtSunday(o.weekend))}</span></div>
+        <div><span class="st st-${esc(o.status||'paid')}">${esc(o.status||'paid')}</span> <b style="margin-left:10px">${rs(o.total)}</b></div>
+      </div>`).join('')}</div>
+    </div></section>` : ''}`, site);
+    startCountdown(site);
+  }
+
   async function pageHome(){
     const [{site, community}, prods, posts] = await Promise.all([LM.settings(), LM.products(), LM.posts()]);
     const u=Store.user; const profile = u && !Store.isAdmin() ? await Store.get('users',u.uid) : null;
+    if (u && !Store.isAdmin()) return await pageUserHome(u, profile, site, prods);
     const reward = community.discountMode==='per_order' ? `${rs(community.discountValue)} per order` : `${rs(community.discountValue)} per kg`;
     const cutoffTxt = site.cutoffHour>12?site.cutoffHour-12+' PM':site.cutoffHour+' AM';
     const metaR = esc(C.heroMetaRight).replace(/^([^·]+)·/,'<span class="g">$1</span>·');
@@ -215,11 +271,7 @@
     <section id="cuts" style="padding-top:20px"><div class="wrap">
       <div class="split"><div><p class="eyebrow m">${esc(C.cutsEyebrow)}</p><h2>${esc(C.cutsTitle)} <span class="it maroon">${esc(C.cutsTitleItalic)}</span>.</h2></div>
         <p class="muted small" style="max-width:360px">${esc(C.cutsText)}</p></div>
-      <div class="cuts">${prods.map(p=>`
-        <div class="cut">${safeUrl(p.image)?`<div class="cut-img" style="background-image:url('${esc(safeUrl(p.image))}')"></div>`:''}<div class="tag"><span>${esc(C.cutsTag)}</span><span class="dot"></span></div>
-          <h3>${esc(p.name)}</h3><div class="sub">${esc(p.tagline)}</div><p>${esc(p.desc)}</p>
-          <div class="best"><b>Best for:</b> ${esc(p.bestFor)}</div>
-          <div class="foot"><div class="price">${rs(p.price)}<small>PER KG</small></div><a class="res" href="#/order?p=${esc(p.id)}">Reserve →</a></div></div>`).join('')}</div>
+      ${cutsGrid(prods, u)}
       <p class="weights-note">Available in ${site.weights.map(kg).join(' · ')}</p>
     </div></section>
 
@@ -238,7 +290,7 @@
           <p class="quote">${esc(C.delQuote)}</p></div>
       </div></div></section>
 
-    <section id="community-buying" style="padding-top:0"><div class="wrap two">
+    <section id="community-buying" style="padding-top:24px"><div class="wrap two">
       <div><p class="eyebrow m">${esc(C.cbEyebrow)}</p><h2>${esc(C.cbTitle1)}<br><span class="it maroon">${esc(C.cbTitleItalic)}</span></h2>
         <p class="muted mt2">${esc(community.message)}</p>
         <div class="stats"><div><b>${community.defaultTargetKg} kg</b><span>Typical weekend target</span></div><div><b>${rs(community.discountValue)}</b><span>${community.discountMode==='per_order'?'Credit per order':'Credit per kg'}</span></div><div><b>Auto</b><span>Applied next Sunday</span></div></div>
@@ -280,14 +332,14 @@
           <a class="btn btn-gold mt2" href="#/order">Reserve Sunday →</a>` : `<h2>Post not found</h2>`}</div></section>`, site);
       return;
     }
-    app().innerHTML = shell(`<section class="page-head"><div class="wrap"><a class="back" href="#/">← Back home</a><p class="eyebrow m">The journal</p><h1>Stories from the <span class="it maroon">block</span>.</h1>
-      <div class="posts">${posts.map(postCard).join('') || '<p class="muted">No posts yet.</p>'}</div></div></section>`, site);
+    app().innerHTML = shell(`<section class="page-head" style="padding-top:24px"><div class="wrap"><p class="eyebrow m" style="margin-bottom:6px">The journal</p><h1 style="font-size:clamp(38px,5vw,56px);margin-bottom:0">Stories from the <span class="it maroon">block</span>.</h1>
+      <div class="posts" style="margin-top:20px">${posts.map(postCard).join('') || '<p class="muted">No posts yet.</p>'}</div></div></section>`, site);
   }
 
   async function pageCommunity(){
     const {site}=await LM.settings();
     app().innerHTML = shell(`
-    <section class="dark page-head" style="padding:110px 0 100px"><div class="wrap narrow">
+    <section class="dark page-head" style="padding:56px 0 72px"><div class="wrap narrow">
       <a class="back" href="#/">← Back home</a><p class="eyebrow">${esc(C.obEyebrow)}</p>
       <h1>${esc(C.obTitle1)}<br><span class="it gold">${esc(C.obTitleItalic)}</span>.</h1>
       <p class="lead mt2">${esc(C.obText)}</p>
@@ -321,7 +373,7 @@
       const prof = await Store.get('users', Store.user.uid);
       if (prof && prof.societyKey) return after();
     }
-    app().innerHTML = shell(`<section style="padding:70px 0 110px"><div class="wrap">
+    app().innerHTML = shell(`<section style="padding:56px 0 110px"><div class="wrap">
       <div class="box otp-wrap" style="padding:36px" id="signin"></div>
       <div id="recaptcha-box"></div></div></section>`, site);
     const box = $('#signin');
@@ -347,6 +399,7 @@
         const ph = u.phone ? u.phone.replace(/^\+91/,'') : String(f.get('phone')||'').trim();
         await Store.set('users', u.uid, { name:f.get('name').trim(), phone:ph, flat:f.get('flat').trim(), email:u.email||'',
           societyKey:picked.key, societyName:picked.name, societyArea:picked.area||'', district:picked.district||'', wallet:Number(prof.wallet)||0, createdAt:prof.createdAt||Date.now(), updatedAt:Date.now() });
+        u.name = f.get('name').trim();
         toast('Welcome to '+CFG.brand+'!'); after();
       };
     }
@@ -456,7 +509,7 @@
     const st = { p: (prods.find(p=>p.id===q.get('p'))||prods[0]||{}).id, w: site.weights.includes(1)?1:site.weights[0], slot: site.slots[0],
                  soc: socs.byKey[q.get('c')] || socs.byKey[prof.societyKey] || null };
     app().innerHTML = shell(`<section class="page-head" style="padding-bottom:90px"><div class="wrap">
-      <a class="back" href="#/">← Back home</a>
+      <div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button type="button" class="btn btn-line btn-sm" id="oSignout">Sign out</button></div>
       <div class="split"><div><h1 style="font-size:clamp(40px,6vw,72px)">Reserve your <span class="it maroon">Sunday</span>.</h1><p class="lead">Prepaid, fresh-cut, community-delivered. For <b>${esc(LM.fmtSunday(wk))}</b>.</p></div>
         <div><div class="count-label" style="margin-top:0"><span class="dot"></span>Orders close Saturday ${site.cutoffHour>12?site.cutoffHour-12+' PM':site.cutoffHour+' AM'}</div>${countdownHTML('cd3','mini-count')}</div></div>
       ${site.ordersOpen===false ? `<div class="box mt3"><h3>Orders are paused this week</h3><p class="muted">Please check back soon or message us on WhatsApp.</p></div>` : `
@@ -473,6 +526,7 @@
       <div class="summary"><div class="sum" id="sum"></div></div></div>`}
     </div></section>`, site);
     startCountdown(site);
+    $('#oSignout').onclick = async()=>{ await Store.signOut(); sessionStorage.removeItem('lm_after'); go('#/') };
     if (site.ordersOpen===false) return;
     const wallet = Number(prof.wallet)||0;
     const draw = async ()=>{
@@ -523,20 +577,21 @@
   function go(h){ if(location.hash===h) route(); else location.hash=h }
   window.LM_go = go;
   async function route(){
-    clearTimers(); window.scrollTo(0,0); $$('.modal-bg').forEach(m=>m._resolve?m._resolve(null):m.remove());
+    clearTimers(); $$('.modal-bg').forEach(m=>m._resolve?m._resolve(null):m.remove());
     const h = location.hash.replace(/^#/,'') || '/';
     const [path, qs] = h.split('?'); const q = new URLSearchParams(qs||'');
     const parts = path.split('#')[0].split('/').filter(Boolean);
     document.body.classList.remove('is-admin');
     try{
       [C, SITE] = await Promise.all([LM.content(), LM.settings().then(x=>x.site)]);
-      if (parts[0]==='admin') return window.LM_Admin.render(parts[1]||'dashboard', q);
-      if (parts[0]==='order') return await pageOrder(q);
-      if (parts[0]==='community') return await pageCommunity();
-      if (parts[0]==='login') return await pageLogin();
-      if (parts[0]==='account') return await pageAccount(q);
-      if (parts[0]==='blog') return await pageBlog(parts[1]);
-      return await pageHome();
+      if (parts[0]==='admin') await window.LM_Admin.render(parts[1]||'dashboard', q);
+      else if (parts[0]==='order') await pageOrder(q);
+      else if (parts[0]==='community') await pageCommunity();
+      else if (parts[0]==='login') await pageLogin();
+      else if (parts[0]==='account') await pageAccount(q);
+      else if (parts[0]==='blog') await pageBlog(parts[1]);
+      else await pageHome();
+      if (!path.includes('#')) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     }catch(e){ console.error(e); app().innerHTML = `<div class="wrap" style="padding:80px 24px"><h2>Something went wrong</h2><p class="muted">${esc(e.message)}</p><a class="btn btn-dark" href="#/">Home</a></div>` }
   }
   window.LM_route = route;

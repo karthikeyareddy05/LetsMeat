@@ -23,7 +23,8 @@ h1{font-size:clamp(40px,6vw,76px)} h2{font-size:clamp(32px,4.4vw,52px)} h3{font-
 .lead{font-size:18px;color:var(--muted);max-width:640px}
 .dark{background:var(--ink);color:#F3EADB}
 .dark .lead{color:#C9BDAD}
-section{padding:96px 0}
+section{padding:64px 0}
+section[id]{scroll-margin-top:76px}
 
 /* buttons */
 .btn{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:999px;padding:13px 24px;font-weight:500;cursor:pointer;text-decoration:none;transition:transform .15s,box-shadow .15s,background .15s;white-space:nowrap}
@@ -89,7 +90,7 @@ section{padding:96px 0}
 
 /* cuts */
 .split{display:flex;justify-content:space-between;align-items:flex-end;gap:30px;flex-wrap:wrap}
-.cuts{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;margin-top:48px}
+.cuts{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;margin-top:32px}
 .cut{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px;display:flex;flex-direction:column;transition:transform .2s,box-shadow .2s}
 .cut:hover{transform:translateY(-4px);box-shadow:0 20px 40px -24px rgba(60,30,10,.35)}
 .cut .tag{display:flex;justify-content:space-between;font-size:10px;letter-spacing:.24em;color:var(--maroon);text-transform:uppercase}
@@ -107,8 +108,8 @@ section{padding:96px 0}
 @media(max-width:560px){.cuts{grid-template-columns:1fr}}
 
 /* freshness */
-.two{display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center}
-@media(max-width:900px){.two{grid-template-columns:1fr;gap:40px}}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:44px;align-items:center}
+@media(max-width:900px){.two{grid-template-columns:1fr;gap:28px}}
 .photo{position:relative;border-radius:var(--r);overflow:hidden;aspect-ratio:4/5}
 .photo img{width:100%;height:100%;object-fit:cover}
 .photo .cap{position:absolute;left:0;right:0;bottom:0;padding:26px;background:linear-gradient(transparent,rgba(0,0,0,.75));font-family:var(--serif);font-size:20px;color:#fff}
@@ -140,7 +141,7 @@ section{padding:96px 0}
 .share{margin-top:16px;display:flex;gap:8px;flex-wrap:wrap}
 
 /* testimonials */
-.tests{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:48px}
+.tests{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:32px}
 .test{background:var(--ink-2);border:1px solid var(--line-dark);border-radius:var(--r);padding:30px;display:flex;flex-direction:column}
 .test .q{font-family:var(--serif);color:var(--gold);font-size:30px;line-height:1}
 .test p{font-family:var(--serif);font-size:19px;line-height:1.4;margin:10px 0 30px}
@@ -157,7 +158,7 @@ section{padding:96px 0}
 .final .hero-cta{justify-content:center}
 
 /* blog */
-.posts{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:40px}
+.posts{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:28px}
 .post-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;text-decoration:none;display:flex;flex-direction:column}
 .post-card .cover{aspect-ratio:16/9;background:var(--cream-2) center/cover}
 .post-card .b{padding:22px}
@@ -181,7 +182,7 @@ footer .brand b{color:#F3EADB}
 @media(max-width:800px){.foot-grid{grid-template-columns:1fr}}
 
 /* page heads */
-.page-head{padding:72px 0 48px}
+.page-head{padding:36px 0 40px}
 .back{display:inline-flex;gap:8px;font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--maroon);text-decoration:none;margin-bottom:32px}
 .dark .back{color:var(--gold)}
 
@@ -314,7 +315,7 @@ textarea.inp{min-height:120px;resize:vertical}
   .nav-right .btn-sm{padding:8px 12px;font-size:13px}
   .hero{padding-top:110px}.countdown{gap:16px}.countdown b{font-size:38px}
   .pill{letter-spacing:.15em}
-  section{padding:70px 0}
+  section{padding:48px 0}
 }
 .mob-only{display:none}@media(max-width:600px){.nav-links.open .mob-only{display:block}}
 
@@ -347,7 +348,7 @@ textarea.inp{min-height:120px;resize:vertical}
 @media(max-width:560px){.win-grid{grid-template-columns:1fr}.win-arrow{display:none}.win-foot{flex-wrap:wrap}.window{padding:22px}.win-day b{font-size:19px}}
 
 /* Community delivery (no image) */
-.deliver{display:grid;grid-template-columns:1.1fr 1fr;gap:64px;align-items:end;border-top:1px solid var(--line);padding-top:56px}
+.deliver{display:grid;grid-template-columns:1.1fr 1fr;gap:44px;align-items:end;border-top:1px solid var(--line);padding-top:40px}
 @media(max-width:900px){.deliver{grid-template-columns:1fr;gap:20px}}
 .cut-img{aspect-ratio:4/3;border-radius:14px;background:var(--cream-2) center/cover;margin:-6px -6px 16px}
 
