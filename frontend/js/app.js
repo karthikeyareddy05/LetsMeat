@@ -59,7 +59,12 @@
   let C = {};      // website content (admin-editable), loaded on every route
   let SITE = {};   // site settings
   const waIcon = (s=18)=>`<svg width="${s}" height="${s}" viewBox="0 0 32 32" aria-hidden="true" style="flex:none"><path fill="currentColor" d="M16.04 3C9.4 3 4 8.36 4 14.97c0 2.12.56 4.18 1.62 6L4 29l8.27-1.6a12.1 12.1 0 0 0 3.77.6C22.68 28 28 22.64 28 16.03 28 9.4 22.68 3 16.04 3Zm0 22.9c-1.18 0-2.34-.2-3.44-.58l-.6-.2-4.9.95.97-4.75-.22-.62a9.9 9.9 0 0 1-1.03-4.73c0-5.45 4.46-9.88 9.22-9.88 5.47 0 9.9 4.5 9.9 9.94 0 5.45-4.43 9.87-9.9 9.87Zm5.43-7.37c-.3-.15-1.76-.86-2.03-.96-.27-.1-.47-.15-.67.15-.2.3-.77.96-.94 1.15-.17.2-.35.22-.65.08-.3-.15-1.26-.46-2.4-1.47-.89-.79-1.49-1.76-1.66-2.06-.17-.3-.02-.46.13-.6.13-.14.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.03-.52-.07-.15-.67-1.6-.92-2.2-.24-.57-.49-.5-.67-.5h-.57c-.2 0-.52.07-.8.37-.27.3-1.04 1.01-1.04 2.47 0 1.45 1.07 2.86 1.22 3.06.15.2 2.1 3.2 5.08 4.48.71.31 1.27.5 1.7.63.72.23 1.37.2 1.88.12.57-.09 1.76-.72 2-1.41.25-.7.25-1.29.18-1.41-.08-.13-.27-.2-.57-.35Z"/></svg>`;
-  const waLink = () => `https://wa.me/${encodeURIComponent((SITE.whatsapp||'').replace(/\D/g,''))}?text=${encodeURIComponent(C.whatsappPrefill||'')}`;
+  // Single source of truth for every ordering button: the official WhatsApp Business number from js/config.js.
+  const WA_GENERAL = "Hi Let's Meat! I visited your website and would like to place an order.";
+  const waNumber = () => String(CFG.whatsappNumber || '918374563339').replace(/\D/g,'');
+  const waLink = (text) => `https://wa.me/${waNumber()}?text=${encodeURIComponent(text == null ? (C.whatsappPrefill || WA_GENERAL) : text)}`;
+  const waProductMsg = p => `Hi Let's Meat! I visited your website and would like to order ${p.name}.`;
+  const waBtn = (label, {cls='btn btn-wa', icon=18, text}={}) => `<a class="${cls}" target="_blank" rel="noopener" href="${waLink(text)}">${waIcon(icon)}<span>${esc(label)}</span></a>`;
   window.LM_waIcon = waIcon;
 
   function nav(onDark){
@@ -67,14 +72,11 @@
     return `<header class="nav ${onDark?'on-dark':''}"><div class="wrap">
       <a class="brand" href="#/"><span class="logo">L</span><span><b>${esc(CFG.brand)}</b><small>${esc(CFG.tagline)}</small></span></a>
       <nav class="nav-links" id="navlinks">
-        ${u&&!admin
-          ? `<a href="#/">Home</a><a href="#/order">Order Sunday</a><a href="#/account">My orders &amp; wallet</a><a href="#/blog">Journal</a>`
-          : `<a href="#/">Home</a><a href="#/#how">How it works</a><a href="#/#cuts">Cuts</a><a href="#/#fresh">Freshness</a><a href="#/#community-buying">Community buying</a><a href="#/blog">Journal</a><a class="mob-only" href="#/login">Sign in</a>`}
+        <a href="#/">Home</a><a href="#/#how">How it works</a><a href="#/#cuts">Cuts</a><a href="#/#fresh">Freshness</a><a href="#/#community-buying">Community buying</a><a href="#/blog">Journal</a>
       </nav>
       <div class="nav-right">
-        ${u ? (admin ? `<a class="chip" href="#/admin"><span class="av">A</span>Admin</a>`
-                     : `<a class="chip" href="#/account"><span class="av">${esc(((u.name||u.email||'').trim().replace(/[^A-Za-z]/g,'')[0]||'U').toUpperCase())}</span>${esc((u.name||'').trim().split(' ')[0]||'My Account')}</a>`)
-            : `<a class="chip" href="#/login" style="${onDark?'background:transparent;color:#F3EADB;border-color:rgba(243,234,219,.35)':''}">Sign in</a>`}
+        ${admin ? `<a class="chip" href="#/admin"><span class="av">A</span>Admin</a>` : ''}
+        ${waBtn(C.navWhatsappLabel || 'Order on WhatsApp', {cls:'btn btn-wa btn-sm', icon:16})}
         <button class="burger" aria-label="Menu" onclick="document.getElementById('navlinks').classList.toggle('open')">☰</button>
       </div></div></header>`;
   }
@@ -83,14 +85,15 @@
       <div><a class="brand" href="#/"><span class="logo">L</span><span><b>${esc(CFG.brand)}</b><small>${esc(CFG.tagline)}</small></span></a>
         <p class="tag">${esc(C.footTag)}</p>
         <p class="small" style="max-width:420px;color:#B9AC9A">${esc(C.footText)}</p>
-        <a class="btn btn-wa btn-sm mt1" target="_blank" rel="noopener" href="${waLink()}">${waIcon(16)}<span>${esc(C.navWhatsappLabel)}</span></a></div>
-      <div><h4>Explore</h4><ul><li><a href="#/#how">How it works</a></li><li><a href="#/#cuts">Curated cuts</a></li><li><a href="#/#fresh">Freshness story</a></li><li><a href="#/order">Place an order</a></li><li><a href="#/community">Onboard your community</a></li><li><a href="#/blog">Journal</a></li></ul></div>
+        ${waBtn(C.navWhatsappLabel || 'Order on WhatsApp', {cls:'btn btn-wa btn-sm mt1', icon:16})}</div>
+      <div><h4>Explore</h4><ul><li><a href="#/#how">How it works</a></li><li><a href="#/#cuts">Curated cuts</a></li><li><a href="#/#fresh">Freshness story</a></li><li><a target="_blank" rel="noopener" href="${waLink()}">Order on WhatsApp</a></li><li><a href="#/community">Onboard your community</a></li><li><a href="#/blog">Journal</a></li></ul></div>
       <div><h4>Serving</h4><ul>${String(C.footAreas||'').split('\n').filter(x=>x.trim()).map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>
       </div><div class="fine"><span>© ${new Date().getFullYear()} ${esc(CFG.brand)} · ${esc(CFG.tagline)}.</span><span>${esc(C.footFine)}</span></div></div></footer>`;
   }
   function demoBar(){ return Store.mode==='demo' ? `<div class="demo-bar"><b>Demo mode</b> — data is saved in this browser only. Add your Firebase keys in <code>js/config.js</code> to go live.</div>` : '' }
   function shell(inner, site, opts={}){
-    return demoBar() + (opts.announce && C.announcement ? `<div class="announce">${esc(C.announcement)}</div>` : '') + nav(opts.dark) + inner + footer(site);
+    return demoBar() + (opts.announce && C.announcement ? `<div class="announce">${esc(C.announcement)}</div>` : '') + nav(opts.dark) + inner + footer(site)
+      + `<a class="wa-float" target="_blank" rel="noopener" href="${waLink()}" aria-label="Order on WhatsApp">${waIcon(28)}<span>Order on WhatsApp</span></a>`;
   }
 
   function countdownHTML(id, cls='countdown'){
@@ -163,29 +166,16 @@
   window.LM_mountPicker = mountPicker;
 
   /* ================= PAGES ================= */
+  // Informational only: ordering is run manually over WhatsApp, so no open/close times are shown or enforced here.
   function windowCard(site){
-    const w = LM.orderWindow(site);
-    const fmtD = d => d.toLocaleDateString('en-IN',{weekday:'long', day:'numeric', month:'short'});
-    const fmtT = d => d.toLocaleTimeString('en-IN',{hour:'numeric', minute:'2-digit'}).replace(':00','');
-    // rail: Mon..Sun of the delivery week
-    const sun = w.sunday, days=[];
-    for (let i=6;i>=0;i--){ const d=new Date(sun); d.setDate(sun.getDate()-i); days.push(d) }
-    const openIdx = days.findIndex(d=>d.toDateString()===w.open.toDateString());
-    const closeIdx = days.findIndex(d=>d.toDateString()===w.close.toDateString());
-    const left = openIdx<0 ? 0 : (openIdx / 7 * 100) + 0.6;
-    const right = closeIdx<0 ? 100 : ((closeIdx + 1) / 7 * 100) - 0.6;
+    const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate() + ((7 - d.getDay()) % 7 || 7));
+    const fmtD = x => x.toLocaleDateString('en-IN',{weekday:'long', day:'numeric', month:'short'});
     return `<div class="window" id="orderWindow">
-      <div class="win-status ${w.isOpen?'open':''}"><span class="dot"></span><span id="winStatus">${w.isOpen?'Orders are open now':'Next order window'}</span></div>
-      <div class="win-rail">
-        <div class="win-band" style="left:${left}%;width:${Math.max(6,right-left)}%"></div>
-        ${days.map((d,i)=>`<div class="win-day ${i===openIdx||i===closeIdx?'key':''} ${i===6?'sun':''}"><span>${d.toLocaleDateString('en-IN',{weekday:'short'})}</span><b>${d.getDate()}</b></div>`).join('')}
+      <div class="win-status open"><span class="dot"></span><span>Fresh-cut Sunday-morning delivery</span></div>
+      <div class="win-grid" style="grid-template-columns:1fr">
+        <div class="win-item"><p class="eyebrow m mb0">Next delivery day</p><h3>${fmtD(d)}</h3><p class="muted">Delivered to your apartment community on Sunday morning.</p></div>
       </div>
-      <div class="win-grid">
-        <div class="win-item"><p class="eyebrow m mb0">${esc(C.windowOpenLabel)}</p><h3>${fmtD(w.open)}</h3><p class="muted">${fmtT(w.open)} · ${esc(C.windowOpenNote)}</p></div>
-        <div class="win-arrow" aria-hidden="true">→</div>
-        <div class="win-item"><p class="eyebrow m mb0">${esc(C.windowCloseLabel)}</p><h3>${fmtD(w.close)}</h3><p class="muted">${fmtT(w.close)} · ${esc(C.windowCloseNote)}</p></div>
-      </div>
-      <div class="win-foot"><span class="muted small">${esc(C.windowSundayLabel)}: <b>${fmtD(w.sunday)}</b> · ${esc(C.windowSundayNote)}</span><a class="btn btn-dark btn-sm" href="#/order">${esc(C.navReserveLabel)}</a></div>
+      <div class="win-foot"><span class="muted small">We announce each week's ordering on WhatsApp. Message us to check this Sunday's availability.</span>${waBtn('Order on WhatsApp',{cls:'btn btn-wa btn-sm',icon:16})}</div>
     </div>`;
   }
 
@@ -194,7 +184,7 @@
       <div class="cut">${safeUrl(p.image)?`<div class="cut-img" style="background-image:url('${esc(safeUrl(p.image))}')"></div>`:''}<div class="tag"><span>${esc(C.cutsTag)}</span><span class="dot"></span></div>
         <h3>${esc(p.name)}</h3><div class="sub">${esc(p.tagline)}</div><p>${esc(p.desc)}</p>
         <div class="best"><b>Best for:</b> ${esc(p.bestFor)}</div>
-        <div class="foot"><div class="price">${rs(p.price)}<small>PER KG</small></div><a class="res" href="${u&&!Store.isAdmin()?`#/order?p=${esc(p.id)}`:'#/login'}" onclick="if(!window.Store.user||window.Store.isAdmin())sessionStorage.setItem('lm_after','#/order?p=${esc(p.id)}')">Reserve →</a></div></div>`).join('')}</div>`;
+        <div class="foot"><div class="price">${rs(p.price)}<small>PER KG</small></div><a class="res wa-order" target="_blank" rel="noopener" href="${waLink(waProductMsg(p))}">${waIcon(15)}<span>Order on WhatsApp</span></a></div></div>`).join('')}</div>`;
   }
 
   async function pageUserHome(u, profile, site, prods){
@@ -245,8 +235,7 @@
 
   async function pageHome(){
     const [{site, community}, prods, posts] = await Promise.all([LM.settings(), LM.products(), LM.posts()]);
-    const u=Store.user; const profile = u && !Store.isAdmin() ? await Store.get('users',u.uid) : null;
-    if (u && !Store.isAdmin()) return await pageUserHome(u, profile, site, prods);
+    const u=Store.user; const profile = null; // storefront only: customers do not sign in on the website
     const reward = community.discountMode==='per_order' ? `${rs(community.discountValue)} per order` : `${rs(community.discountValue)} per kg`;
     const cutoffTxt = site.cutoffHour>12?site.cutoffHour-12+' PM':site.cutoffHour+' AM';
     const metaR = esc(C.heroMetaRight).replace(/^([^·]+)·/,'<span class="g">$1</span>·');
@@ -255,9 +244,7 @@
       <span class="pill"><span class="dot"></span>${esc(C.heroEyebrow)}</span>
       <h1>${esc(C.heroTitle1)}<br><span class="it gold">${esc(C.heroTitle2)}</span></h1>
       <p class="lead">${esc(C.heroText)}</p>
-      <div class="count-label"><span class="dot"></span>Orders close Saturday ${cutoffTxt} · Reserve a slot</div>
-      ${countdownHTML('cd1')}
-      <div class="hero-cta"><a class="btn btn-gold" href="#/order">${esc(C.heroCta1)}</a><a class="btn btn-wa" target="_blank" rel="noopener" href="${waLink()}">${waIcon(20)}<span>${esc(C.heroCta2)}</span></a></div>
+      <div class="hero-cta">${waBtn(C.heroCta2 || 'Order on WhatsApp', {cls:'btn btn-wa btn-lg', icon:20})}<a class="btn btn-ghost" href="#/#cuts">See cuts &amp; prices</a></div>
       <div class="hero-meta"><span>${esc(C.heroMetaLeft)}</span><span>${metaR}</span></div>
     </div></section>
 
@@ -294,7 +281,7 @@
       <div><p class="eyebrow m">${esc(C.cbEyebrow)}</p><h2>${esc(C.cbTitle1)}<br><span class="it maroon">${esc(C.cbTitleItalic)}</span></h2>
         <p class="muted mt2">${esc(community.message)}</p>
         <div class="stats"><div><b>${community.defaultTargetKg} kg</b><span>Typical weekend target</span></div><div><b>${rs(community.discountValue)}</b><span>${community.discountMode==='per_order'?'Credit per order':'Credit per kg'}</span></div><div><b>Auto</b><span>Applied next Sunday</span></div></div>
-        <div class="flex"><a class="btn btn-dark" href="#/order">Order for my community</a>${profile&&profile.societyKey?'':`<a class="btn btn-line" href="#/login">Sign in to see your progress</a>`}</div></div>
+        <div class="flex">${waBtn('Order for my community',{cls:'btn btn-wa',icon:18,text:"Hi Let's Meat! I visited your website and would like to start ordering for my apartment community."})}</div></div>
       <div id="homeProgress">${profile && profile.societyKey ? '' : `<div class="cb"><p class="eyebrow">How it works</p><h3>Example: a 300-flat community</h3>
         <div class="row"><span class="serif" style="font-size:30px">22 kg <small style="font-size:16px">/ ${community.defaultTargetKg} kg</small></span><small>17 orders</small></div>
         <div class="bar"><i style="width:${Math.min(100,Math.round(22/community.defaultTargetKg*100))}%"></i></div>
@@ -311,10 +298,8 @@
     <section class="final" style="--final-img:url('${esc(safeUrl(C.finalImage)||'assets/curry.jpg')}')"><div class="wrap">
       <p class="eyebrow">${esc(C.finalEyebrow)}</p><h2>${esc(C.finalTitle1)}<br><span class="it gold">${esc(C.finalTitle2)}</span></h2>
       <p class="lead" style="margin:18px auto 0;color:#C9BDAD">${esc(C.finalText)}</p>
-      <div class="count-label mt2"><span class="dot"></span>Orders close in</div>${countdownHTML('cd2')}
-      <div class="hero-cta"><a class="btn btn-gold" href="#/order">${esc(C.heroCta1)}</a><a class="btn btn-wa" target="_blank" rel="noopener" href="${waLink()}">${waIcon(18)}<span>${esc(C.heroCta2)}</span></a><a class="btn btn-ghost" href="#/community">${esc(C.finalCta2)}</a></div>
+      <div class="hero-cta">${waBtn(C.heroCta2 || 'Order on WhatsApp', {cls:'btn btn-wa btn-lg', icon:18})}<a class="btn btn-ghost" href="#/community">${esc(C.finalCta2)}</a></div>
     </div></section>`, site, {announce:true, dark:true});
-    startCountdown(site);
     if (profile && profile.societyKey){ $('#homeProgress').innerHTML = await progressCard(profile.societyKey) }
     const h = location.hash.split('#')[2]; if (h) setTimeout(()=>{ const el=document.getElementById(h); el && el.scrollIntoView() },50);
   }
@@ -329,7 +314,7 @@
         ${p ? `<p class="eyebrow m">${new Date(p.createdAt||Date.now()).toLocaleDateString('en-IN',{day:'numeric',month:'long',year:'numeric'})}</p><h1 style="font-size:clamp(36px,5vw,58px)">${esc(p.title)}</h1><p class="lead mt2">${esc(p.excerpt)}</p>
           ${p.cover?`<img class="mt3" style="border-radius:22px;width:100%;max-height:460px;object-fit:cover" src="${esc(p.cover)}" alt="">`:''}
           <div class="post-body mt3">${esc(p.body).split(/\n{2,}/).map(x=>`<p>${x.replace(/\n/g,'<br>')}</p>`).join('')}</div>
-          <a class="btn btn-gold mt2" href="#/order">Reserve Sunday →</a>` : `<h2>Post not found</h2>`}</div></section>`, site);
+          ${waBtn('Order on WhatsApp',{cls:'btn btn-wa mt2',icon:18})}` : `<h2>Post not found</h2>`}</div></section>`, site);
       return;
     }
     app().innerHTML = shell(`<section class="page-head" style="padding-top:24px"><div class="wrap"><p class="eyebrow m" style="margin-bottom:6px">The journal</p><h1 style="font-size:clamp(38px,5vw,56px);margin-bottom:0">Stories from the <span class="it maroon">block</span>.</h1>
@@ -566,7 +551,7 @@
         const card = await progressCard(st.soc.key);
         await route();
         modal(`<p class="eyebrow m">Order confirmed</p><h3 style="font-size:32px">See you Sunday, ${esc(name.split(' ')[0])}!</h3>
-          <p class="muted">Order <b>#${esc(o.id.slice(-6).toUpperCase())}</b> · ${esc(p.name)} · ${kg(st.w)} · ${esc(st.slot)}, ${esc(LM.fmtSunday(o.weekend))}. Paid ${rs(o.total)}${o.walletUsed?` (+${rs(o.walletUsed)} wallet)`:''}.</p>
+          <p class="muted">Order <b>#${esc(o.id.slice(-6).toUpperCase())}</b> · ${esc(p.name)} · ${kg(st.w)} · ${esc(st.slot)}, ${esc(LM.fmtSunday(o.weekend))}. ${o.status==='paid'?'Paid':'Amount due'} ${rs(o.total)}${o.walletUsed?` (+${rs(o.walletUsed)} wallet)`:''}.</p>${o.status==='paid'?'':'<p class="muted small">Your order is reserved. It is confirmed once your payment is received.</p>'}
           <div class="mt2">${card}</div><div class="flex mt2"><a class="btn btn-dark" href="#/account" data-close>My orders</a><button class="btn btn-line" data-close>Close</button></div>`, true);
         $$('[data-close]', modal.last).forEach(b=>b.addEventListener('click',()=>modal.last&&modal.last._resolve(null)));
       }catch(e){ toast(e.message); btn.disabled=false; btn.textContent='Try again' }
@@ -574,6 +559,21 @@
   }
 
   /* ================= ROUTER ================= */
+  // Old links (#/order, #/login, #/account, shared community links) now lead to WhatsApp. The website has no checkout.
+  async function pageOrderOnWhatsApp(q){
+    const [{site}, prods, socs] = await Promise.all([LM.settings(), LM.products(), LM.societies()]);
+    const p = prods.find(x=>x.id===q.get('p')), soc = socs.byKey && socs.byKey[q.get('c')];
+    let text = WA_GENERAL;
+    if (p) text = waProductMsg(p);
+    else if (soc) text = `Hi Let's Meat! I visited your website and would like to order for my community, ${soc.name}.`;
+    app().innerHTML = shell(`<section class="page-head"><div class="wrap narrow" style="text-align:center">
+      <p class="eyebrow m">Order on WhatsApp</p>
+      <h1 style="font-size:clamp(34px,5vw,56px)">We take orders <span class="it maroon">on WhatsApp</span></h1>
+      <p class="lead mt2">${p?`Ready for ${esc(p.name)}? `:''}Message us your cut, quantity and apartment community. We confirm everything with you personally, then deliver fresh on Sunday morning.</p>
+      <div class="hero-cta" style="justify-content:center">${waBtn('Open WhatsApp',{cls:'btn btn-wa btn-lg',icon:20,text})}<a class="btn btn-line" href="#/#cuts">See cuts &amp; prices</a></div>
+    </div></section>`, site);
+  }
+
   function go(h){ if(location.hash===h) route(); else location.hash=h }
   window.LM_go = go;
   async function route(){
@@ -585,10 +585,8 @@
     try{
       [C, SITE] = await Promise.all([LM.content(), LM.settings().then(x=>x.site)]);
       if (parts[0]==='admin') await window.LM_Admin.render(parts[1]||'dashboard', q);
-      else if (parts[0]==='order') await pageOrder(q);
+      else if (parts[0]==='order' || parts[0]==='login' || parts[0]==='account') await pageOrderOnWhatsApp(q);
       else if (parts[0]==='community') await pageCommunity();
-      else if (parts[0]==='login') await pageLogin();
-      else if (parts[0]==='account') await pageAccount(q);
       else if (parts[0]==='blog') await pageBlog(parts[1]);
       else await pageHome();
       if (!path.includes('#')) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });

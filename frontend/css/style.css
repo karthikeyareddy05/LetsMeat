@@ -260,7 +260,7 @@ textarea.inp{min-height:120px;resize:vertical}
 .tbl td{padding:12px;border-bottom:1px solid #F0E7D8;vertical-align:top}
 .tbl tr:hover td{background:#FDF8F0}
 .badge{display:inline-block;font-size:11px;padding:3px 10px;border-radius:99px;background:var(--cream-2);color:var(--ink);white-space:nowrap}
-.badge.paid{background:#FFF1D6;color:#8A5A00}.badge.confirmed{background:#E5EEFF;color:#1E4BA8}.badge.out_for_delivery{background:#EDE3FF;color:#5B2DB0}.badge.delivered{background:#E3F4E6;color:var(--ok)}.badge.cancelled{background:#FBE4E2;color:var(--err)}
+.badge.pending_payment{background:#FDE8E4;color:#9A2A1A}.badge.paid{background:#FFF1D6;color:#8A5A00}.badge.confirmed{background:#E5EEFF;color:#1E4BA8}.badge.out_for_delivery{background:#EDE3FF;color:#5B2DB0}.badge.delivered{background:#E3F4E6;color:var(--ok)}.badge.cancelled{background:#FBE4E2;color:var(--err)}
 
 /* modal + toast */
 .modal-bg{position:fixed;inset:0;background:rgba(10,7,5,.55);z-index:100;display:grid;place-items:center;padding:20px}
@@ -371,3 +371,15 @@ textarea.inp{min-height:120px;resize:vertical}
 .cgroup summary::-webkit-details-marker{display:none}
 .cgroup summary:after{content:"＋";float:right;color:var(--muted)}
 .cgroup[open] summary:after{content:"－"}
+
+/* ---- WhatsApp-first ordering ---- */
+.btn-lg{padding:15px 28px;font-size:16px}
+.cut .res.wa-order{display:inline-flex;align-items:center;gap:8px;background:#25D366;color:#0B3B1F;border:0;border-radius:999px;padding:9px 16px;font-weight:600;font-size:13px;text-decoration:none;box-shadow:0 8px 18px -12px rgba(37,211,102,.9)}
+.cut .res.wa-order:hover{background:#2EE172}
+.cut .res.wa-order svg{color:#fff;background:#0B3B1F;border-radius:50%;padding:2px}
+.cut .foot{gap:12px;flex-wrap:wrap}
+.wa-float{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:90;display:flex;align-items:center;gap:10px;background:#25D366;color:#0B3B1F;border-radius:999px;padding:12px 18px 12px 14px;font-weight:600;font-size:14px;text-decoration:none;box-shadow:0 14px 30px -10px rgba(11,59,31,.55),0 2px 6px rgba(0,0,0,.18);transition:transform .15s ease,box-shadow .15s ease}
+.wa-float:hover{transform:translateY(-2px);background:#2EE172}
+.wa-float svg{color:#fff;background:#0B3B1F;border-radius:50%;padding:4px;width:34px;height:34px;flex:none}
+@media(max-width:600px){.wa-float{padding:0;width:58px;height:58px;justify-content:center;right:14px}.wa-float span{display:none}.wa-float svg{width:58px;height:58px;padding:13px;background:transparent;color:#0B3B1F}}
+body.is-admin .wa-float{display:none}

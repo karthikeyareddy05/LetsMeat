@@ -2,11 +2,11 @@
 (function(){
   const DEFAULTS = {
     site: {
-      announcement: "Orders for this Sunday close Saturday 9 PM. Community target hit = wallet credit for everyone!",
+      announcement: "Fresh-cut Sunday delivery across Hyderabad communities. Order on WhatsApp — we confirm availability each week.",
       heroEyebrow: "Hyderabad's Sunday mutton ritual",
       heroTitle1: "From the farm.", heroTitle2: "Not the freezer.",
       heroText: "Pre-ordered. Fresh-cut Sunday morning. Delivered to your gated community within hours — never frozen, never stockpiled. A weekly ritual, engineered for Hyderabad.",
-      whatsapp: "919000000000",
+      whatsapp: (window.LM_CONFIG && window.LM_CONFIG.whatsappNumber) || "918374563339",
       cutoffDay: 6, cutoffHour: 21,           // Saturday 9 PM
       weights: [0.5,1,2,5,10],
       slots: ["Sunday 7 – 9 AM","Sunday 9 – 11 AM","Sunday 11 AM – 1 PM"],
@@ -135,7 +135,7 @@
   async function settleWeekend(wk){
     const { community } = await settings();
     const socs = await societies();
-    const orders = (await Store.list('orders')).filter(o=>o.weekend===wk && o.status!=='cancelled');
+    const orders = (await Store.list('orders')).filter(o=>o.weekend===wk && o.status!=='cancelled' && o.status!=='pending_payment');
     const bySoc = {};
     orders.forEach(o=>{ (bySoc[o.societyKey] = bySoc[o.societyKey] || []).push(o) });
     const report = [];

@@ -2,10 +2,10 @@
    Admin → Website content edits these. Defaults below are used until changed. */
 window.LM_CONTENT_SCHEMA = [
   { group: "Header & announcement", fields: [
-    ["announcement", "Announcement bar (blank = hidden)", "text", "Orders for this Sunday close Saturday 9 PM. Community target hit = wallet credit for everyone!"],
+    ["announcement", "Announcement bar (blank = hidden)", "text", "Fresh-cut Sunday delivery across Hyderabad communities. Order on WhatsApp — we confirm availability each week."],
     ["navWhatsappLabel", "Header WhatsApp button text", "text", "Order on WhatsApp"],
     ["navReserveLabel", "Header main button text", "text", "Reserve Sunday"],
-    ["whatsappPrefill", "WhatsApp pre-filled message", "text", "Hi Let's Meat! I'd like to order fresh mutton for this Sunday."]
+    ["whatsappPrefill", "WhatsApp pre-filled message", "text", "Hi Let's Meat! I visited your website and would like to place an order."]
   ]},
   { group: "Hero (top of home page)", fields: [
     ["heroImage", "Hero background image", "image", "assets/hero-mutton.jpg"],
@@ -15,7 +15,7 @@ window.LM_CONTENT_SCHEMA = [
     ["heroText", "Paragraph", "textarea", "Pre-ordered. Fresh-cut Sunday morning. Delivered to your gated community within hours — never frozen, never stockpiled. A weekly ritual, engineered for Hyderabad."],
     ["heroCta1", "Main button", "text", "Reserve Sunday Order →"],
     ["heroCta2", "WhatsApp button", "text", "Order on WhatsApp"],
-    ["heroMetaLeft", "Bottom-left strip", "text", "Pre-order · Prepaid · Route-optimised"],
+    ["heroMetaLeft", "Bottom-left strip", "text", "Pre-order · Order on WhatsApp · Route-optimised"],
     ["heroMetaRight", "Bottom-right strip", "text", "100% fresh-cut · 0 frozen stock · 4.2k+ communities"]
   ]},
   { group: "Order window (weekly ritual)", fields: [
@@ -79,8 +79,8 @@ window.LM_CONTENT_SCHEMA = [
     ["jEyebrow", "Journal label", "text", "From the journal"], ["jTitle", "Journal title", "text", "Stories from the"], ["jTitleItalic", "Journal italic word", "text", "block"],
     ["finalImage", "Final section background", "image", "assets/curry.jpg"],
     ["finalEyebrow", "Small label", "text", "Your Sunday is waiting"],
-    ["finalTitle1", "Title line 1", "text", "Reserve your Sunday"], ["finalTitle2", "Title line 2 (gold italic)", "text", "before orders close."],
-    ["finalText", "Paragraph", "textarea", "Friday opens. Saturday 9 PM closes. Sunday arrives fresh. Skip the freezer aisle — join the ritual."],
+    ["finalTitle1", "Title line 1", "text", "Order your Sunday"], ["finalTitle2", "Title line 2 (gold italic)", "text", "on WhatsApp."],
+    ["finalText", "Paragraph", "textarea", "Message us on WhatsApp, we confirm your order, and Sunday arrives fresh. Skip the freezer aisle — join the ritual."],
     ["finalCta2", "Second button", "text", "Bring Let's Meat to Your Community"]
   ]},
   { group: "Footer", fields: [
