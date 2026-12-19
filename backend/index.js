@@ -378,6 +378,22 @@ function parseWeightKg(text) {
   return NaN;
 }
 
+const ABUSE_RE = /\b(fuck|fucking|fucker|motherfucker|mf|bitch|bastard|asshole|dick|cock|pussy|cunt|slut|whore|chutiya|chutiye|madarchod|mc|bc|bhenchod|bhosdike|bsdk|gandu|harami|kamina|kamine|randi|lodu|lauda|lavda|pooka|puku|dengey|dengutha|lanja|modda|gudda|erripuka|errihook)\b/i;
+const waFloodMap = new Map();
+
+function checkWhatsAppFlood(convId) {
+  const now = Date.now();
+  const prev = (waFloodMap.get(convId) || []).filter((t) => now - t < 60_000);
+  prev.push(now);
+  waFloodMap.set(convId, prev);
+  if (waFloodMap.size > 5000) {
+    for (const [k, arr] of waFloodMap) {
+      if (!arr.length || now - arr[arr.length - 1] >= 60_000) waFloodMap.delete(k);
+    }
+  }
+  return prev.length;
+}
+
 async function handleAdminWhatsAppCommand(convId, message, rawText) {
   const trimmed = rawText.trim();
   if (!trimmed.startsWith('/')) return false;
@@ -412,6 +428,7 @@ async function handleAdminWhatsAppCommand(convId, message, rawText) {
       `• \`/hidecut <cut>\` / \`/showcut <cut>\` — pause/resume\n` +
       `• \`/removecut <cut>\` — remove cut\n` +
       `• \`/slots\` · \`/addslot <text>\` · \`/removeslot <#>\`\n` +
+      `• \`/block <phone>\` · \`/unblock <phone>\` · \`/blocked\`\n` +
       `• \`/orders\` — upcoming Sunday summary`
     );
     return true;
@@ -563,6 +580,40 @@ async function handleAdminWhatsAppCommand(convId, message, rawText) {
     return true;
   }
 
+  if (cmd === '/block' || cmd === '/unblock') {
+    const ph10 = digitsOnly(parts[1]).slice(-10);
+    if (!/^[6-9]\d{9}$/.test(ph10)) {
+      await reply(`Usage: \`${cmd} 9848012345\``);
+      return true;
+    }
+    const targetConv = '91' + ph10;
+    const targetUid = customerUid(targetConv);
+    const blocked = cmd === '/block';
+    const reason = parts.slice(2).join(' ').trim().slice(0, 120) || 'Blocked by admin';
+    await db.collection('users').updateOne(
+      { _id: targetUid },
+      { $set: blocked ? { blocked: true, blockedAt: Date.now(), blockedReason: reason } : { blocked: false, abuseWarnings: 0, unblockedAt: Date.now() } },
+      { upsert: true }
+    );
+    await db.collection('whatsappConversations').updateOne(
+      { _id: targetConv },
+      { $set: { blocked } }
+    );
+    await reply(blocked ? `Blocked *+91 ${ph10}* (${reason}).` : `Unblocked *+91 ${ph10}*.`);
+    return true;
+  }
+
+  if (cmd === '/blocked') {
+    const list = await db.collection('users').find({ blocked: true }).limit(30).toArray();
+    if (!list.length) {
+      await reply('No blocked users.');
+      return true;
+    }
+    const lines = list.map((u) => `• ${u.phone || u._id}${u.name ? ` (${u.name})` : ''}${u.blockedReason ? ` — ${u.blockedReason}` : ''}`).join('\n');
+    await reply(`*Blocked Users (${list.length})*\n${lines}`);
+    return true;
+  }
+
   if (cmd === '/orders') {
     const wk = nextSundayIst();
     const orders = await db.collection('orders').find({ weekend: wk, status: { $ne: 'cancelled' } }).toArray();
@@ -596,6 +647,34 @@ async function autoReplyTo(message) {
   const lower = rawText.toLowerCase();
   const uid = customerUid(convId);
   const user = (await db.collection('users').findOne({ _id: uid })) || {};
+
+  if (user.blocked === true || conv?.blocked === true) return;
+  if (checkWhatsAppFlood(convId) > 15) return;
+
+  if (!interactiveId && ABUSE_RE.test(rawText)) {
+    const warnings = (Number(user.abuseWarnings) || 0) + 1;
+    if (warnings >= 2) {
+      await db.collection('users').updateOne(
+        { _id: uid },
+        { $set: { blocked: true, blockedAt: Date.now(), blockedReason: 'Abusive language', abuseWarnings: warnings } },
+        { upsert: true }
+      );
+      await db.collection('whatsappConversations').updateOne(
+        { _id: convId },
+        { $set: { blocked: true } },
+        { upsert: true }
+      );
+      await sendWhatsAppText(message.from, "You have been blocked from Let's Meat WhatsApp ordering due to repeated abusive messages.");
+      return;
+    }
+    await db.collection('users').updateOne(
+      { _id: uid },
+      { $set: { abuseWarnings: warnings, lastAbuseAt: Date.now() } },
+      { upsert: true }
+    );
+    await sendWhatsAppText(message.from, "Please keep the chat respectful. Repeated abusive language will block your number from ordering.");
+    return;
+  }
 
   const recordBot = (wamid, text, botState, extra = {}) => recordOutboundMessage({
     wamid, convId, text, via: 'auto_reply', previewPrefix: 'Bot: ',
