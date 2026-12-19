@@ -209,8 +209,8 @@
         <table class="tbl"><tr><th>#</th><th>Customer</th><th>Community / flat</th><th>Order</th><th>Amount</th><th>Payment</th><th>Status</th></tr>
         ${list.map(o=>`<tr><td><b>${esc(o.id.slice(-6).toUpperCase())}</b> ${srcBadge(o)}<br><small class="muted">${ago(o.createdAt)}</small></td>
           <td>${esc(o.name)}<br><small><a href="https://wa.me/91${esc(String(o.phone).replace(/\D/g,'').slice(-10))}" target="_blank">${esc(o.phone)}</a></small></td>
-          <td>${esc(o.societyName)}<br><small class="muted">${esc(o.flat)}</small></td>
-          <td>${esc(o.productName)} · ${kg(o.weightKg)}<br><small class="muted">${esc(o.slot)}</small></td>
+          <td>${esc(o.societyName)}<br><small class="muted">${esc([o.flat, o.district, o.pincode].filter(Boolean).join(', '))}</small></td>
+          <td>${esc(o.productName)} · ${kg(o.weightKg)}<br><small class="muted">Sunday before 8 AM</small></td>
           <td>${rs(o.total)}${o.walletUsed?`<br><small class="muted">+${rs(o.walletUsed)} wallet</small>`:''}${o.communityCredit?`<br><small style="color:var(--ok)">credited ${rs(o.communityCredit)}</small>`:''}</td>
           <td><select class="inp" data-pay="${esc(o.id)}" style="padding:6px 10px">${PAY_STATUSES.map(s=>`<option ${s===payStatus(o)?'selected':''}>${s}</option>`).join('')}</select></td>
           <td><select class="inp" data-st="${esc(o.id)}" style="padding:6px 10px">${ORDER_STATUSES.map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No orders.</td></tr>'}</table></div>`;

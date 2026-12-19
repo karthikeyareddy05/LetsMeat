@@ -427,7 +427,6 @@ async function handleAdminWhatsAppCommand(convId, message, rawText) {
       `• \`/rename <cut> | <new name>\` — rename cut\n` +
       `• \`/hidecut <cut>\` / \`/showcut <cut>\` — pause/resume\n` +
       `• \`/removecut <cut>\` — remove cut\n` +
-      `• \`/slots\` · \`/addslot <text>\` · \`/removeslot <#>\`\n` +
       `• \`/block <phone>\` · \`/unblock <phone>\` · \`/blocked\`\n` +
       `• \`/orders\` — upcoming Sunday summary`
     );
@@ -1096,7 +1095,22 @@ async function autoReplyTo(message) {
       );
       const totalAmt = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
       const itemSummary = items.map((it) => `• ${it.productName} × ${it.weightKg} kg`).join('\n');
-      await sendText(`Order *${createdIds.join(', ')}* confirmed! 🥩\n${itemSummary}\nTotal: *₹${totalAmt}* · ${draft.weekend} (${draft.slot})\n\nReply *MENU* to order again or *HUMAN* to chat with us.`, null);
+      await sendText(`Order *${createdIds.join(', ')}* confirmed! 🥩\n${itemSummary}\nTotal: *₹${totalAmt}* · Sunday before 8 AM (${draft.weekend})\n\nReply *MENU* to order again or *HUMAN* to chat with us.`, null);
+      const fullAddr = [draft.flat, draft.societyName, draft.district, draft.pincode].filter(Boolean).join(', ');
+      const adminAlert = [
+        '🔔 *New Order Confirmed!*',
+        `🆔 *Order ID:* ${createdIds.join(', ')}`,
+        `💳 *Payment:* pending (whatsapp)`,
+        `👤 *Name:* ${name}`,
+        `📞 *Phone:* ${phone}`,
+        `📍 *Address:* ${fullAddr}`,
+        ...items.map((it) => `🥩 *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`),
+        `💰 *Total:* ₹${totalAmt}`,
+        `🚚 *Delivery:* Sunday before 8 AM (${draft.weekend})`,
+      ].join('\n');
+      for (const adm of whatsappAdminPhones) {
+        sendWhatsAppText('91' + adm, adminAlert).catch((e) => console.error('Admin WhatsApp alert failed:', e.message));
+      }
       return;
     }
     await sendText("Tap *Confirm Order* above, or reply *MENU* to start over.", { ...state, updatedAt: Date.now() });
@@ -1327,23 +1341,25 @@ app.get('/api/health', async (_req, res) => {
 app.post('/api/auth/admin/login', authLimiter, requireDb, asyncHandler(async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
-  if (!adminEmail || email !== adminEmail) {
+  const isPrimary = Boolean(adminEmail && email === adminEmail);
+  const authDocId = isPrimary ? 'admin' : `admin:${email}`;
+  const authDoc = email ? await db.collection('authConfig').findOne({ _id: authDocId }) : null;
+  if (!isPrimary && !authDoc) {
     return res.status(403).json({ error: 'This email is not an admin account.' });
   }
-  const authDoc = await db.collection('authConfig').findOne({ _id: 'admin' });
-  const storedHash = authDoc?.passwordHash || process.env.ADMIN_PASSWORD_HASH;
+  const storedHash = authDoc?.passwordHash || (isPrimary ? process.env.ADMIN_PASSWORD_HASH : '');
   if (!storedHash || !verifyPassword(password, storedHash)) {
     return res.status(401).json({ error: 'Wrong email or password.' });
   }
   // Upgrade legacy SHA-256 hash to scrypt on successful login
   if (!storedHash.startsWith('scrypt:')) {
     await db.collection('authConfig').updateOne(
-      { _id: 'admin' },
-      { $set: { passwordHash: hashPassword(password), updatedAt: Date.now() } },
+      { _id: authDocId },
+      { $set: { passwordHash: hashPassword(password), email, updatedAt: Date.now() } },
       { upsert: true }
     );
   }
-  const u = { uid: 'admin', email: adminEmail, name: 'Admin', provider: 'password', role: 'admin' };
+  const u = { uid: 'admin', email, name: 'Admin', provider: 'password', role: 'admin' };
   res.cookie('lm_session', jwt.sign(u, jwtSecret, { expiresIn: '7d' }), cookieOptions(7 * 864e5));
   res.json(u);
 }));
@@ -1354,13 +1370,16 @@ app.post('/api/auth/admin/password', authLimiter, requireDb, requireAdmin, async
   if (!newPw || newPw.length < 8) {
     return res.status(400).json({ error: 'New password must be at least 8 characters.' });
   }
-  const authDoc = await db.collection('authConfig').findOne({ _id: 'admin' });
-  const storedHash = authDoc?.passwordHash || process.env.ADMIN_PASSWORD_HASH;
+  const reqEmail = String(req.user?.email || '').trim().toLowerCase();
+  const isPrimary = !reqEmail || reqEmail === adminEmail;
+  const authDocId = isPrimary ? 'admin' : `admin:${reqEmail}`;
+  const authDoc = await db.collection('authConfig').findOne({ _id: authDocId });
+  const storedHash = authDoc?.passwordHash || (isPrimary ? process.env.ADMIN_PASSWORD_HASH : '');
   if (!storedHash || !verifyPassword(oldPw, storedHash)) {
     return res.status(401).json({ error: 'Current password is wrong.' });
   }
   await db.collection('authConfig').updateOne(
-    { _id: 'admin' },
+    { _id: authDocId },
     { $set: { passwordHash: hashPassword(newPw), updatedAt: Date.now() } },
     { upsert: true }
   );
