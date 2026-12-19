@@ -85,7 +85,7 @@
           <div class="fg"><label class="l">Weight (kg)</label><input class="inp" name="weightKg" type="number" min="0.25" max="100" step="0.25" required value="1"></div></div>
         <div class="grid2"><div class="fg"><label class="l">Price per kg (leave to use list price)</label><input class="inp" name="pricePerKg" type="number" min="1" step="1" placeholder="list price"></div>
           <div class="fg"><label class="l">Payment</label><select class="inp" name="paymentStatus"><option value="pending">Pending</option><option value="paid">Paid</option><option value="cod">Cash on delivery</option></select></div></div>
-        <div class="fg"><label class="l">Delivery slot / notes (optional)</label><input class="inp" name="notes" placeholder="e.g. Sunday 8–9 AM, no bones"></div>
+        <div class="fg"><label class="l">Notes (optional)</label><input class="inp" name="notes" placeholder="e.g. No bones, call at gate"></div>
         <p class="err hide" id="aoerr"></p>
         <div class="flex"><button class="btn btn-dark" id="aosave">Save order</button><button type="button" class="btn btn-line" id="aono">Cancel</button></div>
       </form>`);
@@ -117,8 +117,8 @@
       rows.push([`COMMUNITY: ${name}`, `${L.length} orders`, `${kgSum} kg`]);
       const byCut = {}; L.forEach(o=>{ byCut[o.productName]=(byCut[o.productName]||0)+Number(o.weightKg); tot[o.productName]=(tot[o.productName]||0)+Number(o.weightKg) });
       Object.entries(byCut).forEach(([c,k])=>rows.push(['', 'Total '+c, `${k} kg`]));
-      rows.push(['Flat','Customer','Phone','Cut','Kg','Slot / notes','Payment','Status','Order #']);
-      L.sort((a,b)=>String(a.flat).localeCompare(String(b.flat),undefined,{numeric:true})).forEach(o=>rows.push([o.flat,o.name,o.phone,o.productName,o.weightKg,[o.slot,o.notes].filter(Boolean).join(' · '),payStatus(o),o.status,o.id.slice(-6).toUpperCase()]));
+      rows.push(['Flat','Customer','Phone','Cut','Kg','Notes','Payment','Status','Order #']);
+      L.sort((a,b)=>String(a.flat).localeCompare(String(b.flat),undefined,{numeric:true})).forEach(o=>rows.push([o.flat,o.name,o.phone,o.productName,o.weightKg,o.notes||'',payStatus(o),o.status,o.id.slice(-6).toUpperCase()]));
       rows.push([]);
     });
     rows.push(['PROCUREMENT TOTAL', `${totKg} kg`]); Object.entries(tot).forEach(([c,k])=>rows.push(['', c, `${k} kg`]));
@@ -274,9 +274,9 @@
       $('#padd').onclick=async()=>{ for(const p of list) if(!(await Store.get('products',p.id))) await Store.set('products',p.id,p,false);
         const id='cut'+Date.now().toString(36); await Store.set('products',id,{name:'New cut',tagline:'',desc:'',bestFor:'',price:900,active:false,sort:list.length+1}); window.LM_route() };
       $('#wform').onsubmit=async e=>{ e.preventDefault(); const d=new FormData(e.target);
-        const weights=d.get('weights').split(',').map(x=>parseFloat(x)).filter(x=>x>0); const slots=d.get('slots').split('\n').map(s=>s.trim()).filter(Boolean);
-        if(!weights.length||!slots.length) return toast('Add at least one weight and one slot');
-        await Store.set('settings','site',{weights,slots}); toast('Weights & slots saved') };
+        const weights=d.get('weights').split(',').map(x=>parseFloat(x)).filter(x=>x>0);
+        if(!weights.length) return toast('Add at least one weight');
+        await Store.set('settings','site',{weights}); toast('Weights saved') };
     });
     return `<h2>Cuts & prices</h2><p class="sub">Changes show on the website and order page immediately.</p>
       ${list.map(p=>`<form class="panel" data-pid="${esc(p.id)}"><div class="flex between"><h3 class="mb0">${esc(p.name)}</h3><label class="switch"><input type="checkbox" name="active" ${p.active!==false?'checked':''}> Visible</label></div>
@@ -286,8 +286,7 @@
         <div class="fg"><label class="l">Photo (optional)</label><div class="img-field">${p.image?`<img src="${esc(p.image)}" alt="">`:'<span class="small muted">No photo — card shows text only</span>'}<label class="btn btn-line btn-sm" style="cursor:pointer">Upload photo<input type="file" accept="image/*" class="hide" data-pimg="${esc(p.id)}"></label>${p.image?`<button type="button" class="link" data-pimgdel="${esc(p.id)}">remove photo</button>`:''}</div></div>
         <div class="flex"><button class="btn btn-dark btn-sm">Save</button><button type="button" class="link" data-pdel="${esc(p.id)}">Delete</button></div></form>`).join('')}
       <button class="btn btn-line" id="padd">+ Add a cut</button>
-      <form class="panel mt3" id="wform"><h3>Weights & delivery slots</h3><div class="grid2"><div class="fg"><label class="l">Weights in kg (comma separated)</label><input class="inp" name="weights" value="${site.weights.join(', ')}"></div>
-        <div class="fg"><label class="l">Slots (one per line)</label><textarea class="inp" name="slots" style="min-height:100px">${esc(site.slots.join('\n'))}</textarea></div></div><button class="btn btn-dark btn-sm">Save</button></form>`;
+      <form class="panel mt3" id="wform"><h3>Available weights</h3><p class="small muted">All orders are delivered Sunday before 8 AM.</p><div class="fg"><label class="l">Weights in kg (comma separated)</label><input class="inp" name="weights" value="${site.weights.join(', ')}"></div><button class="btn btn-dark btn-sm">Save</button></form>`;
   }
 
   /* ---------- Societies ---------- */

@@ -1892,12 +1892,49 @@ app.put('/api/db/:collection/:id', asyncHandler(async (req, res) => {
     delete data.uid;
   }
 
+  const prevOrder = (c === 'orders' && u?.role === 'admin')
+    ? await db.collection('orders').findOne({ _id: req.params.id })
+    : null;
+
   if (merge) {
     await db.collection(c).updateOne({ _id: req.params.id }, { $set: data }, { upsert: true });
   } else {
     await db.collection(c).replaceOne({ _id: req.params.id }, data, { upsert: true });
   }
   invalidateBootstrap(c);
+
+  if (prevOrder && whatsappAccessToken && whatsappPhoneNumberId) {
+    const statusChanged = data.status && data.status !== prevOrder.status;
+    const payChanged = data.payment?.status && data.payment.status !== prevOrder.payment?.status;
+    if (statusChanged || payChanged) {
+      const ph10 = digitsOnly(prevOrder.phone || prevOrder.uid).slice(-10);
+      if (/^[6-9]\d{9}$/.test(ph10)) {
+        const toWa = '91' + ph10;
+        const STATUS_LABELS = {
+          pending_payment: 'Pending Payment',
+          paid: 'Paid',
+          confirmed: 'Confirmed ✅',
+          out_for_delivery: 'Out for Delivery 🚚',
+          delivered: 'Delivered ✅',
+          cancelled: 'Cancelled ❌',
+        };
+        const nextStatus = data.status || prevOrder.status || 'confirmed';
+        const nextPay = data.payment?.status || prevOrder.payment?.status || (nextStatus === 'pending_payment' ? 'pending' : 'paid');
+        const shortId = req.params.id.slice(-6).toUpperCase();
+        const msg = [
+          `📦 *Order #${shortId} Update*`,
+          `🥩 *Cut:* ${prevOrder.productName || 'Order'} (${prevOrder.weightKg || ''} kg)`,
+          `📋 *Status:* ${STATUS_LABELS[nextStatus] || nextStatus}`,
+          `💳 *Payment:* ${nextPay}`,
+          `🚚 *Delivery:* Sunday before 8 AM (${prevOrder.weekend || ''})`,
+        ].join('\n');
+        sendWhatsAppText(toWa, msg)
+          .then((sent) => recordOutboundMessage({ wamid: sent?.messages?.[0]?.id, convId: toWa, text: msg, via: 'status_update' }))
+          .catch((e) => console.error('Order status WhatsApp notify failed:', e.message));
+      }
+    }
+  }
+
   res.json({ id: req.params.id });
 }));
 
