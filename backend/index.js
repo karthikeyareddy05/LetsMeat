@@ -635,8 +635,11 @@ async function autoReplyTo(message) {
     const products = await listActiveProducts();
     const rows = products.map((p) => ({ id: `cut:${p.id}`, title: p.name, description: `₹${p.price}/kg` }));
     const welcome = (process.env.WHATSAPP_WELCOME_TEXT || '').trim() || "Welcome to Let's Meat! 🥩";
-    const greeting = user.name ? `Welcome back, *${user.name}*! 🥩` : welcome;
-    const body = prefix ? `${prefix}\n\nTap *Choose Cut* below to order.` : `${greeting}\nTap *Choose Cut* below to start your Sunday order.`;
+    const savedAddr = [user.flat, user.societyName, user.district, user.pincode].filter(Boolean).join(', ');
+    const greeting = user.name
+      ? `Welcome back, *${user.name}*! 🥩${savedAddr ? `\n📍 *Address:* ${savedAddr}` : ''}`
+      : welcome;
+    const body = prefix ? `${prefix}\n\nTap *Choose Cut* below to order.` : `${greeting}\n\nTap *Choose Cut* below to select your cut.`;
     await sendList(body, 'Choose Cut', rows, { step: 'cut', draft: {}, updatedAt: Date.now() });
   };
 
@@ -708,13 +711,36 @@ async function autoReplyTo(message) {
   const sendConfirm = async (nextDraft) => {
     nextDraft.slot = 'Before 8 AM';
     nextDraft.weekend = nextSundayIst();
+    if (!nextDraft.district && nextDraft.societyKey && nextDraft.societyKey !== 'other') {
+      const resolved = await resolveSociety(nextDraft.societyKey);
+      if (resolved?.district) nextDraft.district = resolved.district;
+    }
     const subtotal = Math.round(nextDraft.pricePerKg * nextDraft.weightKg);
-    const summary = `*Order Summary*\n${nextDraft.productName} × ${nextDraft.weightKg} kg — *₹${subtotal}*\n${nextDraft.flat}, ${nextDraft.societyName}\nSunday before 8 AM (${nextDraft.weekend})`;
+    const custName = user.name || nextDraft.name || prettyPhone(convId);
+    const custPhone = user.phone || nextDraft.phone || prettyPhone(convId);
+    const summary = [
+      '*Please verify your order & delivery details:*',
+      `🥩 *Cut:* ${nextDraft.productName} (${nextDraft.weightKg} kg)`,
+      `💰 *Total:* ₹${subtotal}`,
+      `👤 *Customer:* ${custName} (${custPhone})`,
+      `🏢 *Building:* ${nextDraft.flat}, ${nextDraft.societyName}`,
+      `🗺️ *District:* ${nextDraft.district || 'Hyderabad'}`,
+      `📮 *Pincode:* ${nextDraft.pincode || '—'}`,
+      `🚚 *Delivery:* Sunday before 8 AM (${nextDraft.weekend})`,
+    ].join('\n');
     await sendButtons(
       summary,
-      [{ id: 'order_confirm', title: 'Confirm Order' }, { id: 'order_restart', title: 'Change' }, { id: 'order_cancel', title: 'Cancel' }],
+      [{ id: 'order_confirm', title: 'Confirm Order' }, { id: 'order_addr', title: 'Edit Address' }, { id: 'order_restart', title: 'Change Cut' }],
       { step: 'confirm', draft: nextDraft, updatedAt: Date.now() }
     );
+  };
+
+  const sendWeightMenu = async (picked, nextDraft, prefix = '') => {
+    const site = await loadSite();
+    const weights = (site.weights || DEFAULT_SITE.weights).slice(0, 10);
+    const rows = weights.map((w) => ({ id: `wt:${w}`, title: `${w} kg`, description: `₹${Math.round(picked.price * w)}` }));
+    const header = prefix || `*${picked.name}* — ₹${picked.price}/kg\nSelect weight (or type e.g. 1.5):`;
+    await sendList(header, 'Select Weight', rows, { step: 'weight', draft: nextDraft, updatedAt: Date.now() });
   };
 
   if (state.step === 'cut') {
@@ -733,10 +759,7 @@ async function autoReplyTo(message) {
     draft.productId = picked.id;
     draft.productName = picked.name;
     draft.pricePerKg = picked.price;
-    const site = await loadSite();
-    const weights = (site.weights || DEFAULT_SITE.weights).slice(0, 8);
-    const rows = weights.map((w) => ({ id: `wt:${w}`, title: `${w} kg`, description: `₹${Math.round(picked.price * w)}` }));
-    await sendList(`*${picked.name}* — ₹${picked.price}/kg\nSelect weight (or type e.g. 1.5):`, 'Select Weight', rows, { step: 'weight', draft, updatedAt: Date.now() });
+    await sendWeightMenu(picked, draft);
     return;
   }
 
@@ -744,19 +767,36 @@ async function autoReplyTo(message) {
     const wtStr = lower.startsWith('wt:') ? lower.slice(3) : rawText;
     const w = parseWeightKg(wtStr);
     if (!Number.isFinite(w) || w < 0.25 || w > 20) {
-      await sendText("Enter a valid weight (0.25–20 kg), e.g. *1*, *1.5*, or *500g*.", { ...state, updatedAt: Date.now() });
+      await sendWeightMenu(
+        { name: draft.productName, price: draft.pricePerKg },
+        draft,
+        `Please select a weight from the list or type a valid weight (0.25–20 kg) for *${draft.productName}*:`,
+      );
       return;
     }
     draft.weightKg = Math.round(w * 100) / 100;
     if (user.societyKey && user.societyName && user.flat) {
-      await sendButtons(
-        `*${draft.weightKg} kg ${draft.productName}* (₹${Math.round(draft.pricePerKg * draft.weightKg)})\n\nDeliver to *${user.flat}, ${user.societyName}*?`,
-        [{ id: 'addr_saved', title: 'Use saved address' }, { id: 'addr_change', title: 'Change address' }],
-        { step: 'address_confirm', draft, updatedAt: Date.now() }
-      );
+      draft.societyKey = user.societyKey;
+      draft.societyName = user.societyName;
+      draft.address = user.address || '';
+      draft.flat = user.flat;
+      draft.district = user.district || '';
+      if (!draft.district && user.societyKey !== 'other') {
+        const resolved = await resolveSociety(user.societyKey);
+        if (resolved?.district) draft.district = resolved.district;
+      }
+      if (!user.pincode) {
+        await sendText(
+          `*${draft.weightKg} kg ${draft.productName}* selected!\nBuilding: *${draft.flat}, ${draft.societyName}*${draft.district ? ` (${draft.district})` : ''}\n\nPlease enter your *6-digit Pincode* (e.g. 500081):`,
+          { step: 'pincode', draft, updatedAt: Date.now() }
+        );
+        return;
+      }
+      draft.pincode = user.pincode;
+      await sendConfirm(draft);
       return;
     }
-    await sendText(`*${draft.weightKg} kg ${draft.productName}* — which *apartment community* is this for?`, { step: 'community', draft, updatedAt: Date.now() });
+    await askCommunity(draft, `*${draft.weightKg} kg ${draft.productName}* selected.`);
     return;
   }
 
@@ -782,12 +822,13 @@ async function autoReplyTo(message) {
     if (matches.length === 1 || (matches.length > 1 && matches[0].name.toLowerCase() === lower)) {
       draft.societyKey = matches[0].key;
       draft.societyName = matches[0].name;
+      draft.district = matches[0].district || '';
       draft.address = '';
-      await sendText(`*${draft.societyName}* — enter your *Tower & Flat* (e.g. B 402):`, { step: 'flat', draft, updatedAt: Date.now() });
+      await sendText(`*${draft.societyName}*${draft.district ? ` (${draft.district})` : ''} — enter your *Tower & Flat* (e.g. B 402):`, { step: 'flat', draft, updatedAt: Date.now() });
       return;
     }
     if (matches.length > 1) {
-      draft.societyChoices = matches.map((m) => ({ key: m.key, name: m.name, area: m.area }));
+      draft.societyChoices = matches.map((m) => ({ key: m.key, name: m.name, area: m.area, district: m.district || '' }));
       const rows = [
         ...matches.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || m.district || '' })),
         { id: 'soc:other', title: 'Others', description: 'Enter a custom address' },
@@ -822,9 +863,10 @@ async function autoReplyTo(message) {
     }
     draft.societyKey = picked.key;
     draft.societyName = picked.name;
+    draft.district = picked.district || '';
     draft.address = '';
     delete draft.societyChoices;
-    await sendText(`*${draft.societyName}* — enter your *Tower & Flat* (e.g. B 402):`, { step: 'flat', draft, updatedAt: Date.now() });
+    await sendText(`*${draft.societyName}*${draft.district ? ` (${draft.district})` : ''} — enter your *Tower & Flat* (e.g. B 402):`, { step: 'flat', draft, updatedAt: Date.now() });
     return;
   }
 
@@ -841,6 +883,7 @@ async function autoReplyTo(message) {
     draft.societyKey = 'other';
     draft.societyName = addr;
     draft.address = addr;
+    draft.district = 'Hyderabad';
     await sendText("Enter your *Tower & Flat* (or House/Floor no.):", { step: 'flat', draft, updatedAt: Date.now() });
     return;
   }
@@ -860,9 +903,24 @@ async function autoReplyTo(message) {
       return;
     }
     draft.flat = flatVal;
+    await sendText("Enter your *6-digit Pincode* (e.g. 500081):", { step: 'pincode', draft, updatedAt: Date.now() });
+    return;
+  }
+
+  if (state.step === 'pincode') {
+    if (interactiveId) {
+      await sendText("Please type your *6-digit Pincode* (e.g. 500081):", { ...state, updatedAt: Date.now() });
+      return;
+    }
+    const pin = rawText.replace(/\D/g, '').slice(0, 6);
+    if (!/^[1-9]\d{5}$/.test(pin)) {
+      await sendText("Please enter a valid *6-digit Pincode* (e.g. 500081):", { ...state, updatedAt: Date.now() });
+      return;
+    }
+    draft.pincode = pin;
     await db.collection('users').updateOne(
       { _id: uid },
-      { $set: { societyKey: draft.societyKey, societyName: draft.societyName, address: draft.address || '', flat: draft.flat } },
+      { $set: { societyKey: draft.societyKey, societyName: draft.societyName, address: draft.address || '', district: draft.district || '', flat: draft.flat, pincode: draft.pincode } },
       { upsert: true }
     );
     if (!draft.productId) {
@@ -874,6 +932,10 @@ async function autoReplyTo(message) {
   }
 
   if (state.step === 'confirm') {
+    if (lower === 'order_addr') {
+      await askCommunity(draft, "Let's update your delivery address.");
+      return;
+    }
     if (lower === 'order_confirm' || /^(yes|y|confirm|ok|sure)$/i.test(lower)) {
       const name = String(user.name || user.waProfileName || prettyPhone(convId)).slice(0, 120);
       const phone = String(user.phone || prettyPhone(convId)).replace(/\s+/g, '');
