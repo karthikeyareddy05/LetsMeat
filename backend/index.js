@@ -19,6 +19,10 @@ const PORT = Number(process.env.PORT || 4173);
 const isProd = process.env.NODE_ENV === 'production';
 const mongoUri = process.env.MONGODB_URI;
 const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+const razorpayKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
+const razorpayKeySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+const razorpayWebhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
+const publicBaseUrl = (process.env.PUBLIC_BASE_URL || 'https://letsmeat.club').trim().replace(/\/$/, '');
 
 let jwtSecret = process.env.JWT_SECRET || '';
 if (!jwtSecret || jwtSecret === 'replace-with-a-long-random-secret' || jwtSecret.length < 32) {
@@ -1061,7 +1065,9 @@ async function autoReplyTo(message) {
       const items = (Array.isArray(draft.items) && draft.items.length)
         ? draft.items
         : [{ productId: draft.productId, productName: draft.productName, pricePerKg: draft.pricePerKg, weightKg: draft.weightKg }];
+      const createdDocs = [];
       const createdIds = [];
+      const useRazorpay = Boolean(razorpayKeyId && razorpayKeySecret);
       for (const it of items) {
         const created = await insertOrder({
           uid,
@@ -1084,8 +1090,11 @@ async function autoReplyTo(message) {
           pricePerKg: it.pricePerKg,
           weightKg: it.weightKg,
           useWallet: false,
-          decide: () => ({ status: 'confirmed', payment: { method: 'whatsapp', status: 'pending' } }),
+          decide: () => useRazorpay
+            ? ({ status: 'pending_payment', payment: { method: 'razorpay', status: 'pending' } })
+            : ({ status: 'confirmed', payment: { method: 'whatsapp', status: 'pending' } }),
         });
+        createdDocs.push(created);
         createdIds.push('#' + created.id.slice(-6).toUpperCase());
       }
       await db.collection('users').updateOne(
@@ -1095,6 +1104,53 @@ async function autoReplyTo(message) {
       );
       const totalAmt = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
       const itemSummary = items.map((it) => `• ${it.productName} × ${it.weightKg} kg`).join('\n');
+
+      if (useRazorpay) {
+        try {
+          const auth = Buffer.from(`${razorpayKeyId}:${razorpayKeySecret}`).toString('base64');
+          const linkRes = await fetch('https://api.razorpay.com/v1/payment_links', {
+            method: 'POST',
+            headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              amount: totalAmt * 100,
+              currency: 'INR',
+              accept_partial: false,
+              description: `Let's Meat ${createdIds.join(', ')}`,
+              customer: {
+                name,
+                contact: '+91' + digitsOnly(phone).slice(-10),
+                ...(user.email ? { email: user.email } : {}),
+              },
+              notify: { sms: false, email: false },
+              reminder_enable: false,
+              notes: { orderIds: createdDocs.map((d) => d.id).join(','), convId },
+              callback_url: `${publicBaseUrl}/api/razorpay/callback`,
+              callback_method: 'get',
+            }),
+          });
+          const linkData = await linkRes.json();
+          if (!linkRes.ok || !linkData?.short_url) {
+            throw new Error(linkData?.error?.description || `Razorpay ${linkRes.status}`);
+          }
+          await db.collection('orders').updateMany(
+            { _id: { $in: createdDocs.map((d) => d.id) } },
+            { $set: { 'payment.razorpayLinkId': linkData.id, 'payment.shortUrl': linkData.short_url } }
+          );
+          await sendText(
+            `💳 *Complete Payment to Confirm Order ${createdIds.join(', ')}*\n${itemSummary}\n💰 *Amount:* ₹${totalAmt}\n\n👉 *Pay here:* ${linkData.short_url}\n\nYour order will be confirmed automatically once payment succeeds.`,
+            null
+          );
+          return;
+        } catch (err) {
+          console.error('Razorpay link creation failed:', err.message);
+          await sendText(
+            `Order *${createdIds.join(', ')}* is saved (*pending payment*), but the payment link could not be generated right now. Reply *HUMAN* to get a payment link from our team.`,
+            null
+          );
+          return;
+        }
+      }
+
       await sendText(`Order *${createdIds.join(', ')}* confirmed! 🥩\n${itemSummary}\nTotal: *₹${totalAmt}* · Sunday before 8 AM (${draft.weekend})\n\nReply *MENU* to order again or *HUMAN* to chat with us.`, null);
       const fullAddr = [draft.flat, draft.societyName, draft.district, draft.pincode].filter(Boolean).join(', ');
       const adminAlert = [
@@ -1186,6 +1242,119 @@ app.post('/api/webhooks/whatsapp', express.raw({ type: 'application/json', limit
 
 // Liveness check for the hosting platform: confirms the process is up without touching MongoDB.
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
+
+async function confirmRazorpayPayment({ paymentLinkId, paymentId }) {
+  if (!db || !paymentLinkId) return { ok: false, orders: [] };
+  const orders = await db.collection('orders').find({ 'payment.razorpayLinkId': paymentLinkId }).toArray();
+  if (!orders.length) return { ok: false, orders: [] };
+
+  const pending = orders.filter((o) => o.status === 'pending_payment' || o.payment?.status !== 'paid');
+  if (!pending.length) return { ok: true, alreadyConfirmed: true, orders };
+
+  const paidAt = Date.now();
+  await db.collection('orders').updateMany(
+    { _id: { $in: pending.map((o) => o._id) } },
+    { $set: { status: 'confirmed', 'payment.status': 'paid', 'payment.paymentId': paymentId || '', 'payment.paidAt': paidAt } }
+  );
+  invalidateBootstrap('orders');
+
+  const first = pending[0];
+  const shortIds = pending.map((o) => '#' + String(o._id).slice(-6).toUpperCase());
+  const totalAmt = pending.reduce((s, o) => s + (Number(o.total) || 0), 0);
+  const itemLines = pending.map((o) => `• ${o.productName} × ${o.weightKg} kg — ₹${o.total}`);
+  const ph10 = digitsOnly(first.phone || first.uid).slice(-10);
+
+  if (/^[6-9]\d{9}$/.test(ph10) && whatsappAccessToken && whatsappPhoneNumberId) {
+    const custWa = '91' + ph10;
+    const custMsg = [
+      `✅ *Payment Received — Order ${shortIds.join(', ')} Confirmed!* 🥩`,
+      ...itemLines,
+      `💰 *Paid:* ₹${totalAmt}`,
+      `🚚 *Delivery:* Sunday before 8 AM (${first.weekend || ''})`,
+      `\nReply *MENU* to order again or *HUMAN* to chat with us.`,
+    ].join('\n');
+    sendWhatsAppText(custWa, custMsg)
+      .then((sent) => recordOutboundMessage({ wamid: sent?.messages?.[0]?.id, convId: custWa, text: custMsg, via: 'payment_confirmed' }))
+      .catch((e) => console.error('Razorpay customer WhatsApp notify failed:', e.message));
+  }
+
+  if (whatsappAccessToken && whatsappPhoneNumberId) {
+    const fullAddr = [first.flat, first.societyName, first.district, first.pincode].filter(Boolean).join(', ');
+    const adminAlert = [
+      '🔔 *New Paid Order Confirmed!*',
+      `🆔 *Order ID:* ${shortIds.join(', ')}`,
+      `💳 *Payment:* paid (razorpay${paymentId ? ` · ${paymentId}` : ''})`,
+      `👤 *Name:* ${first.name || 'Customer'}`,
+      `📞 *Phone:* ${first.phone || ''}`,
+      `📍 *Address:* ${fullAddr}`,
+      ...itemLines,
+      `💰 *Total:* ₹${totalAmt}`,
+      `🚚 *Delivery:* Sunday before 8 AM (${first.weekend || ''})`,
+    ].join('\n');
+    for (const adm of whatsappAdminPhones) {
+      sendWhatsAppText('91' + adm, adminAlert).catch((e) => console.error('Admin WhatsApp alert failed:', e.message));
+    }
+  }
+  return { ok: true, orders: pending };
+}
+
+app.get('/api/razorpay/callback', async (req, res) => {
+  const paymentId = String(req.query.razorpay_payment_id || '');
+  const linkId = String(req.query.razorpay_payment_link_id || '');
+  const refId = String(req.query.razorpay_payment_link_reference_id || '');
+  const status = String(req.query.razorpay_payment_link_status || '');
+  const sig = String(req.query.razorpay_signature || '');
+
+  if (!razorpayKeySecret || !paymentId || !linkId || !sig) {
+    return res.status(400).send('<h2>Invalid payment callback.</h2>');
+  }
+  const expected = crypto.createHmac('sha256', razorpayKeySecret)
+    .update(`${linkId}|${refId}|${status}|${paymentId}`)
+    .digest('hex');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(400).send('<h2>Payment signature verification failed.</h2>');
+  }
+
+  if (status === 'paid') {
+    await confirmRazorpayPayment({ paymentLinkId: linkId, paymentId }).catch((e) => console.error('Callback confirm error:', e.message));
+    return res.send(
+      '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment Successful — Let\'s Meat</title></head>' +
+      '<body style="font-family:Georgia,serif;background:#FAF6EE;color:#18120E;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center">' +
+      '<div style="background:#fff;border:1px solid #E6DAC6;border-radius:18px;padding:32px;max-width:440px">' +
+      '<h2 style="color:#1B6E3A;margin-top:0">Payment Successful! ✅</h2>' +
+      '<p>Your <b>Let\'s Meat</b> order is confirmed. We\'ve sent your confirmation on WhatsApp.</p>' +
+      `<p style="color:#6E6254;font-size:14px">Payment ID: ${paymentId.replace(/[<>&"]/g, '')}</p>` +
+      '<a href="/" style="display:inline-block;margin-top:16px;padding:10px 20px;background:#18120E;color:#fff;text-decoration:none;border-radius:10px">Back to Let\'s Meat</a>' +
+      '</div></body></html>'
+    );
+  }
+  return res.send('<h2>Payment not completed. You can retry from the link in WhatsApp.</h2>');
+});
+
+app.post('/api/webhooks/razorpay', express.raw({ type: 'application/json', limit: '1mb' }), async (req, res) => {
+  const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+  const secret = razorpayWebhookSecret || razorpayKeySecret;
+  if (!secret) return res.sendStatus(503);
+
+  const sig = String(req.get('x-razorpay-signature') || '');
+  const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.sendStatus(401);
+
+  let event;
+  try { event = JSON.parse(rawBody.toString('utf8')); }
+  catch { return res.sendStatus(400); }
+
+  if (event?.event === 'payment_link.paid') {
+    const linkId = event?.payload?.payment_link?.entity?.id;
+    const paymentId = event?.payload?.payment?.entity?.id;
+    await confirmRazorpayPayment({ paymentLinkId: linkId, paymentId }).catch((e) => console.error('Razorpay webhook confirm error:', e.message));
+  }
+  res.json({ ok: true });
+});
 
 app.use(express.json({ limit: '4mb' }));
 app.use(cookieParser());
