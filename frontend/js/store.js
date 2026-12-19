@@ -133,7 +133,7 @@
   Object.defineProperty(backend, 'user', { get(){ return currentUser } });
   window.Store = Object.assign(backend, {
     uid,
-    isAdmin(){ return !!currentUser && currentUser.email === CFG.adminEmail.toLowerCase() && currentUser.provider==='password' },
+    isAdmin(){ return !!currentUser && (currentUser.role==='admin' || (currentUser.email === CFG.adminEmail.toLowerCase() && currentUser.provider==='password')) },
     onAuth(f){ listeners.push(f) }
   });
 })();

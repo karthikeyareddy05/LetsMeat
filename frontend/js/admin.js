@@ -459,7 +459,7 @@
     setTimeout(()=>{ $('#pwf').onsubmit=async e=>{ e.preventDefault(); const f=new FormData(e.target);
       if(f.get('n1')!==f.get('n2')) return toast('New passwords do not match'); if(f.get('n1').length<10) return toast('Use at least 10 characters');
       try{ await Store.changeAdminPassword(f.get('old'),f.get('n1')); toast('Password changed'); e.target.reset() }catch(err){ toast(err.message) } } });
-    return `<h2>Admin password</h2><p class="sub">Only <b>${esc(CFG.adminEmail)}</b> can sign in to /admin.</p>
+    return `<h2>Admin password</h2><p class="sub">Signed in as <b>${esc(Store.user?.email || CFG.adminEmail)}</b>.</p>
       <form class="panel" id="pwf" style="max-width:520px"><div class="fg"><label class="l">Current password</label><input class="inp" name="old" type="password" required></div>
       <div class="fg"><label class="l">New password</label><input class="inp" name="n1" type="password" required minlength="10"></div>
       <div class="fg"><label class="l">Repeat new password</label><input class="inp" name="n2" type="password" required></div><button class="btn btn-dark">Change password</button></form>`;
