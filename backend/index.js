@@ -631,7 +631,7 @@ async function autoReplyTo(message) {
     || lower.includes('would like to place an order')
     || lower.includes('start ordering');
 
-  const sendMenu = async (prefix = '') => {
+  const sendMenu = async (prefix = '', keepDraft = {}) => {
     const products = await listActiveProducts();
     const rows = products.map((p) => ({ id: `cut:${p.id}`, title: p.name, description: `₹${p.price}/kg` }));
     const welcome = (process.env.WHATSAPP_WELCOME_TEXT || '').trim() || "Welcome to Let's Meat! 🥩";
@@ -639,8 +639,9 @@ async function autoReplyTo(message) {
     const greeting = user.name
       ? `Welcome back, *${user.name}*! 🥩${savedAddr ? `\n📍 *Address:* ${savedAddr}` : ''}`
       : welcome;
-    const body = prefix ? `${prefix}\n\nTap *Choose Cut* below to order.` : `${greeting}\n\nTap *Choose Cut* below to select your cut.`;
-    await sendList(body, 'Choose Cut', rows, { step: 'cut', draft: {}, updatedAt: Date.now() });
+    const body = prefix ? `${prefix}\n\nTap *Choose Cut* below to select your cut.` : `${greeting}\n\nTap *Choose Cut* below to select your cut.`;
+    const nextDraft = keepDraft && Array.isArray(keepDraft.items) ? { items: keepDraft.items } : {};
+    await sendList(body, 'Choose Cut', rows, { step: 'cut', draft: nextDraft, updatedAt: Date.now() });
   };
 
   const askCommunity = async (nextDraft, prefix = '') => {
@@ -720,12 +721,16 @@ async function autoReplyTo(message) {
       const resolved = await resolveSociety(nextDraft.societyKey);
       if (resolved?.district) nextDraft.district = resolved.district;
     }
-    const subtotal = Math.round(nextDraft.pricePerKg * nextDraft.weightKg);
+    const items = (Array.isArray(nextDraft.items) && nextDraft.items.length)
+      ? nextDraft.items
+      : [{ productId: nextDraft.productId, productName: nextDraft.productName, pricePerKg: nextDraft.pricePerKg, weightKg: nextDraft.weightKg }];
+    const subtotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
+    const itemLines = items.map((it) => `🥩 *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
     const custName = user.name || nextDraft.name || prettyPhone(convId);
     const custPhone = user.phone || nextDraft.phone || prettyPhone(convId);
     const summary = [
       '*Please verify your order & delivery details:*',
-      `🥩 *Cut:* ${nextDraft.productName} (${nextDraft.weightKg} kg)`,
+      ...itemLines,
       `💰 *Total:* ₹${subtotal}`,
       `👤 *Customer:* ${custName} (${custPhone})`,
       `🏢 *Building:* ${nextDraft.flat}, ${nextDraft.societyName}`,
@@ -735,7 +740,7 @@ async function autoReplyTo(message) {
     ].join('\n');
     await sendButtons(
       summary,
-      [{ id: 'order_confirm', title: 'Confirm Order' }, { id: 'order_addr', title: 'Edit Address' }, { id: 'order_restart', title: 'Change Cut' }],
+      [{ id: 'order_confirm', title: 'Confirm Order' }, { id: 'order_addr', title: 'Edit Address' }, { id: 'order_restart', title: 'Change Cuts' }],
       { step: 'confirm', draft: nextDraft, updatedAt: Date.now() }
     );
   };
@@ -779,29 +784,60 @@ async function autoReplyTo(message) {
       );
       return;
     }
-    draft.weightKg = Math.round(w * 100) / 100;
-    if (hasSavedAddr) {
-      draft.societyKey = user.societyKey;
-      draft.societyName = user.societyName;
-      draft.address = user.address || '';
-      draft.flat = user.flat;
-      draft.district = user.district || '';
-      if (!draft.district && user.societyKey !== 'other') {
-        const resolved = await resolveSociety(user.societyKey);
-        if (resolved?.district) draft.district = resolved.district;
-      }
-      if (!user.pincode) {
-        await sendText(
-          `*${draft.weightKg} kg ${draft.productName}* selected!\nBuilding: *${draft.flat}, ${draft.societyName}*${draft.district ? ` (${draft.district})` : ''}\n\nPlease enter your *6-digit Pincode* (e.g. 500081):`,
-          { step: 'pincode', draft, updatedAt: Date.now() }
-        );
-        return;
-      }
-      draft.pincode = user.pincode;
-      await sendConfirm(draft);
+    const weightKg = Math.round(w * 100) / 100;
+    draft.weightKg = weightKg;
+    const item = { productId: draft.productId, productName: draft.productName, pricePerKg: draft.pricePerKg, weightKg };
+    const items = Array.isArray(draft.items) ? [...draft.items] : [];
+    const existingIdx = items.findIndex((x) => x.productId === item.productId);
+    if (existingIdx >= 0) items[existingIdx] = item;
+    else items.push(item);
+    draft.items = items;
+
+    const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
+    const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
+    await sendButtons(
+      `🛒 *Your Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}\n\nWant to add another cut, or proceed?`,
+      [{ id: 'cart_add', title: 'Add Another Cut' }, { id: 'cart_done', title: 'Proceed' }, { id: 'order_cancel', title: 'Cancel' }],
+      { step: 'more_cuts', draft, updatedAt: Date.now() }
+    );
+    return;
+  }
+
+  if (state.step === 'more_cuts') {
+    if (lower === 'cart_add' || lower === 'add' || lower === 'add another cut') {
+      await sendMenu('Choose another cut to add to your order:', draft);
       return;
     }
-    await askCommunity(draft, `*${draft.weightKg} kg ${draft.productName}* selected.`);
+    if (lower === 'cart_done' || lower === 'proceed' || lower === 'done' || lower === 'yes') {
+      if (hasSavedAddr) {
+        draft.societyKey = user.societyKey;
+        draft.societyName = user.societyName;
+        draft.address = user.address || '';
+        draft.flat = user.flat;
+        draft.district = user.district || '';
+        if (!draft.district && user.societyKey !== 'other') {
+          const resolved = await resolveSociety(user.societyKey);
+          if (resolved?.district) draft.district = resolved.district;
+        }
+        if (!user.pincode) {
+          await sendText(
+            `Building: *${draft.flat}, ${draft.societyName}*${draft.district ? ` (${draft.district})` : ''}\n\nPlease enter your *6-digit Pincode* (e.g. 500081):`,
+            { step: 'pincode', draft, updatedAt: Date.now() }
+          );
+          return;
+        }
+        draft.pincode = user.pincode;
+        await sendConfirm(draft);
+        return;
+      }
+      await askCommunity(draft, "Let's confirm your delivery address.");
+      return;
+    }
+    await sendButtons(
+      "Tap *Add Another Cut* to add more items, or *Proceed* to continue.",
+      [{ id: 'cart_add', title: 'Add Another Cut' }, { id: 'cart_done', title: 'Proceed' }, { id: 'order_cancel', title: 'Cancel' }],
+      { ...state, updatedAt: Date.now() }
+    );
     return;
   }
 
@@ -944,34 +980,44 @@ async function autoReplyTo(message) {
     if (lower === 'order_confirm' || /^(yes|y|confirm|ok|sure)$/i.test(lower)) {
       const name = String(user.name || user.waProfileName || prettyPhone(convId)).slice(0, 120);
       const phone = String(user.phone || prettyPhone(convId)).replace(/\s+/g, '');
-      const created = await insertOrder({
-        uid,
-        fields: {
-          email: user.email || '',
-          name,
-          phone,
-          flat: draft.flat,
-          productId: draft.productId,
-          productName: draft.productName,
-          societyKey: draft.societyKey,
-          societyName: draft.societyName,
-          slot: draft.slot,
-          weekend: draft.weekend,
-          notes: 'Ordered via WhatsApp',
-          source: 'whatsapp',
-        },
-        pricePerKg: draft.pricePerKg,
-        weightKg: draft.weightKg,
-        useWallet: false,
-        decide: () => ({ status: 'confirmed', payment: { method: 'whatsapp', status: 'pending' } }),
-      });
+      const items = (Array.isArray(draft.items) && draft.items.length)
+        ? draft.items
+        : [{ productId: draft.productId, productName: draft.productName, pricePerKg: draft.pricePerKg, weightKg: draft.weightKg }];
+      const createdIds = [];
+      for (const it of items) {
+        const created = await insertOrder({
+          uid,
+          fields: {
+            email: user.email || '',
+            name,
+            phone,
+            flat: draft.flat,
+            productId: it.productId,
+            productName: it.productName,
+            societyKey: draft.societyKey,
+            societyName: draft.societyName,
+            district: draft.district || '',
+            pincode: draft.pincode || '',
+            slot: draft.slot,
+            weekend: draft.weekend,
+            notes: 'Ordered via WhatsApp',
+            source: 'whatsapp',
+          },
+          pricePerKg: it.pricePerKg,
+          weightKg: it.weightKg,
+          useWallet: false,
+          decide: () => ({ status: 'confirmed', payment: { method: 'whatsapp', status: 'pending' } }),
+        });
+        createdIds.push('#' + created.id.slice(-6).toUpperCase());
+      }
       await db.collection('users').updateOne(
         { _id: uid },
-        { $set: { societyKey: draft.societyKey, societyName: draft.societyName, flat: draft.flat, lastOrderAt: Date.now() } },
+        { $set: { societyKey: draft.societyKey, societyName: draft.societyName, district: draft.district || '', pincode: draft.pincode || '', flat: draft.flat, lastOrderAt: Date.now() } },
         { upsert: true }
       );
-      const shortId = created.id.slice(-6).toUpperCase();
-      await sendText(`Order *#${shortId}* confirmed! 🥩\n${draft.weightKg} kg ${draft.productName} · ${draft.weekend} (${draft.slot})\n\nReply *MENU* to order again or *HUMAN* to chat with us.`, null);
+      const totalAmt = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
+      const itemSummary = items.map((it) => `• ${it.productName} × ${it.weightKg} kg`).join('\n');
+      await sendText(`Order *${createdIds.join(', ')}* confirmed! 🥩\n${itemSummary}\nTotal: *₹${totalAmt}* · ${draft.weekend} (${draft.slot})\n\nReply *MENU* to order again or *HUMAN* to chat with us.`, null);
       return;
     }
     await sendText("Tap *Confirm Order* above, or reply *MENU* to start over.", { ...state, updatedAt: Date.now() });
