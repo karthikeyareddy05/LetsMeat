@@ -648,7 +648,12 @@ async function autoReplyTo(message) {
     await sendButtons(msg, [{ id: 'addr_other', title: 'Others' }], { step: 'community', draft: nextDraft, updatedAt: Date.now() });
   };
 
-  const isRegistered = Boolean(user.name && user.phone && user.societyName && user.flat);
+  const hasSavedAddr = Boolean(
+    user.societyKey && user.societyName && user.flat
+    && !/^(addr_other|soc:other)$/i.test(String(user.flat))
+    && !/^(addr_other|soc:other)$/i.test(String(user.societyName))
+  );
+  const isRegistered = Boolean(user.name && user.phone && hasSavedAddr);
 
   if (expired || wantsRestart) {
     if (lower === 'cancel' || lower === 'order_cancel') {
@@ -775,7 +780,7 @@ async function autoReplyTo(message) {
       return;
     }
     draft.weightKg = Math.round(w * 100) / 100;
-    if (user.societyKey && user.societyName && user.flat) {
+    if (hasSavedAddr) {
       draft.societyKey = user.societyKey;
       draft.societyName = user.societyName;
       draft.address = user.address || '';
