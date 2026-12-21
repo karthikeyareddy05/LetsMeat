@@ -70,7 +70,7 @@
   function nav(onDark){
     const u=Store.user, admin=Store.isAdmin();
     return `<header class="nav ${onDark?'on-dark':''}"><div class="wrap">
-      <a class="brand" href="#/"><span class="logo">L</span><span><b>${esc(CFG.brand)}</b><small>${esc(CFG.tagline)}</small></span></a>
+      <a class="brand" href="#/"><img class="logo" src="assets/logo.png" alt="${esc(CFG.brand)}"><span><b>${esc(CFG.brand)}</b><small>${esc(CFG.tagline)}</small></span></a>
       <nav class="nav-links" id="navlinks">
         <a href="#/">Home</a><a href="#/#how">How it works</a><a href="#/#cuts">Cuts</a><a href="#/#fresh">Freshness</a><a href="#/#community-buying">Community buying</a><a href="#/blog">Journal</a>
       </nav>
@@ -82,7 +82,7 @@
   }
   function footer(site){
     return `<footer><div class="wrap"><div class="foot-grid">
-      <div><a class="brand" href="#/"><span class="logo">L</span><span><b>${esc(CFG.brand)}</b><small>${esc(CFG.tagline)}</small></span></a>
+      <div><a class="brand" href="#/"><img class="logo" src="assets/logo.png" alt="${esc(CFG.brand)}"><span><b>${esc(CFG.brand)}</b><small>${esc(CFG.tagline)}</small></span></a>
         <p class="tag">${esc(C.footTag)}</p>
         <p class="small" style="max-width:420px;color:#B9AC9A">${esc(C.footText)}</p>
         ${waBtn(C.navWhatsappLabel || 'Order on WhatsApp', {cls:'btn btn-wa btn-sm mt1', icon:16})}</div>
@@ -364,7 +364,7 @@
     const box = $('#signin');
     let phone = '', resendT = null;
     const dots = n => `<div class="steps-dots">${[1,2,3].map(i=>`<i class="${i<=n?'on':''}"></i>`).join('')}</div>`;
-    const head = `<div style="text-align:center"><span class="logo" style="margin:0 auto 14px;width:50px;height:50px;font-size:24px">L</span></div>`;
+    const head = `<div style="text-align:center"><img class="logo" src="assets/logo.png" alt="${esc(CFG.brand)}" style="margin:0 auto 14px;height:68px;width:auto"></div>`;
 
     async function profileStep(){
       const u = Store.user; const prof = await Store.get('users', u.uid) || {};

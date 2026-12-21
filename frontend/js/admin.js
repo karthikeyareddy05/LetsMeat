@@ -20,7 +20,7 @@
   async function login(){
     document.body.classList.add('is-admin');
     app().innerHTML = `<div class="center-card"><div class="modal">
-      <div class="brand" style="margin-bottom:22px"><span class="logo">L</span><span><b>${esc(CFG.brand)} Admin</b><small>Restricted access</small></span></div>
+      <div class="brand" style="margin-bottom:22px"><img class="logo" src="assets/logo.png" alt="${esc(CFG.brand)}"><span><b>${esc(CFG.brand)} Admin</b><small>Restricted access</small></span></div>
       <form id="al"><div class="fg"><label class="l">Admin email</label><input class="inp" name="email" type="email" required value="" placeholder="admin email"></div>
       <div class="fg"><label class="l">Password</label><input class="inp" name="pw" type="password" required></div>
       <p class="err hide" id="aerr"></p><button class="btn btn-dark btn-block">Sign in</button></form>
@@ -35,7 +35,7 @@
   function layout(tab, inner){
     document.body.classList.add('is-admin');
     app().innerHTML = `<div class="admin"><aside class="side">
-      <a class="brand" href="#/" style="padding:0;background:none"><span class="logo">L</span><span><b>${esc(CFG.brand)}</b><small>Admin</small></span></a>
+      <a class="brand" href="#/" style="padding:0;background:none"><img class="logo" src="assets/logo.png" alt="${esc(CFG.brand)}"><span><b>${esc(CFG.brand)}</b><small>Admin</small></span></a>
       ${TABS.map(([k,i,n])=>`<a href="#/admin/${k}" class="${k===tab?'on':''}"><span>${i}</span>${n}</a>`).join('')}
       <a href="#/" target="_blank">↗ View site</a>
       <div class="who">${esc(Store.user.email)}<br>${Store.mode==='demo'?'Demo mode':Store.mode==='mongo'?'Live (MongoDB)':'Live (Firebase)'}<br><button class="link mt1" id="aout" style="color:var(--gold)">Sign out</button></div>

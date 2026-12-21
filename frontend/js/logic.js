@@ -106,9 +106,27 @@
     return { site: {...DEFAULTS.site, ...(site||{})}, community: {...DEFAULTS.community, ...(comm||{})} };
   }
   async function products(all){
-    let p = BOOT_DATA ? (BOOT_DATA.products||[]).slice() : await Store.list('products');
-    if (!p.length) p = DEFAULTS.products.slice();
-    p.sort((a,b)=>(a.sort||0)-(b.sort||0));
+    let dbProds = BOOT_DATA ? (BOOT_DATA.products||[]).slice() : await Store.list('products');
+    if (!dbProds.length) return DEFAULTS.products.slice().sort((a,b)=>(a.sort||0)-(b.sort||0));
+    const map = new Map(DEFAULTS.products.map(d=>[d.id, {...d}]));
+    const byName = new Map(DEFAULTS.products.map(d=>[String(d.name||'').toLowerCase(), d.id]));
+    for (const item of dbProds){
+      const key = map.has(item.id) ? item.id : byName.get(String(item.name||'').toLowerCase());
+      if (key){
+        const base = map.get(key);
+        map.set(key, {
+          ...base,
+          ...item,
+          tagline: item.tagline || base.tagline,
+          desc: item.desc || base.desc,
+          bestFor: item.bestFor || base.bestFor,
+          sort: item.sort ?? base.sort
+        });
+      } else {
+        map.set(item.id, item);
+      }
+    }
+    const p = [...map.values()].sort((a,b)=>(a.sort||0)-(b.sort||0));
     return all ? p : p.filter(x=>x.active!==false);
   }
   async function posts(all){
