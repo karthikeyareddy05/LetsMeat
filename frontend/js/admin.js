@@ -189,8 +189,8 @@
     setTimeout(()=>{
       const upd=()=>{ const p=new URLSearchParams({w:$('#fw').value,s:$('#fs').value,q:$('#fq').value}); location.hash='#/admin/orders?'+p };
       $('#fw').onchange=upd; $('#fs').onchange=upd; $('#fq').onkeydown=e=>{ if(e.key==='Enter') upd() };
-      $('#exp').onclick=()=>csv([['Order','Sunday','Name','Phone','Email','Community','Flat','District','Pincode','Cut','Kg','Price/kg','Subtotal','Amount','Status','Placed','Source','Payment status','Notes']]
-        .concat(list.map(o=>[o.id,o.weekend,o.name,o.phone,o.email,o.societyName,o.flat,o.district||'',o.pincode||'',o.productName,o.weightKg,o.pricePerKg,o.subtotal,o.total,o.status,new Date(o.createdAt).toISOString(),o.source||'website',payStatus(o),o.notes||''])), `orders-${wk}.csv`);
+      $('#exp').onclick=()=>csv([['Order','Sunday','Name','Phone','Email','Community','Flat','District','Cut','Kg','Price/kg','Subtotal','Amount','Status','Placed','Source','Payment status','Notes']]
+        .concat(list.map(o=>[o.id,o.weekend,o.name,o.phone,o.email,o.societyName,o.flat,o.district||'',o.productName,o.weightKg,o.pricePerKg,o.subtotal,o.total,o.status,new Date(o.createdAt).toISOString(),o.source||'website',payStatus(o),o.notes||''])), `orders-${wk}.csv`);
       $$('[data-st]').forEach(s=>s.onchange=async()=>{ await Store.set('orders',s.dataset.st,{status:s.value}); toast('Status updated') });
       $$('[data-pay]').forEach(s=>s.onchange=async()=>{ const o=all.find(x=>x.id===s.dataset.pay); await Store.set('orders',o.id,{payment:{...(o.payment||{}),status:s.value}}); o.payment={...(o.payment||{}),status:s.value}; toast('Payment status updated') });
       $('#addord').onclick=()=>addOrderModal();
@@ -209,7 +209,7 @@
         <table class="tbl"><tr><th>#</th><th>Customer</th><th>Community / flat</th><th>Order</th><th>Amount</th><th>Payment</th><th>Status</th></tr>
         ${list.map(o=>`<tr><td><b>${esc(o.id.slice(-6).toUpperCase())}</b> ${srcBadge(o)}<br><small class="muted">${ago(o.createdAt)}</small></td>
           <td>${esc(o.name)}<br><small><a href="https://wa.me/91${esc(String(o.phone).replace(/\D/g,'').slice(-10))}" target="_blank">${esc(o.phone)}</a></small></td>
-          <td>${esc(o.societyName)}<br><small class="muted">${esc([o.flat, o.district, o.pincode].filter(Boolean).join(', '))}</small></td>
+          <td>${esc(o.societyName)}<br><small class="muted">${esc([o.flat, o.district].filter(Boolean).join(', '))}</small></td>
           <td>${esc(o.productName)} · ${kg(o.weightKg)}<br><small class="muted">Sunday before 8 AM</small></td>
           <td>${rs(o.total)}</td>
           <td><select class="inp" data-pay="${esc(o.id)}" style="padding:6px 10px">${PAY_STATUSES.map(s=>`<option ${s===payStatus(o)?'selected':''}>${s}</option>`).join('')}</select></td>
@@ -343,15 +343,15 @@
   /* ---------- Customers ---------- */
   async function customers(q){
     const term=(q.get('q')||'').toLowerCase();
-    const list=(await Store.list('users')).filter(u=>!term||[u.name,u.email,u.phone,u.societyName,u.pincode].join(' ').toLowerCase().includes(term)).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+    const list=(await Store.list('users')).filter(u=>!term||[u.name,u.email,u.phone,u.societyName,u.flat,u.district].join(' ').toLowerCase().includes(term)).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
     setTimeout(()=>{
       $('#cq').onkeydown=e=>{ if(e.key==='Enter') location.hash='#/admin/customers?q='+encodeURIComponent($('#cq').value) };
-      $('#cexp').onclick=()=>csv([['Name','Email','Phone','Community','Flat','District','Pincode']].concat(list.map(u=>[u.name,u.email,u.phone,u.societyName,u.flat,u.district||'',u.pincode||''])),'customers.csv');
+      $('#cexp').onclick=()=>csv([['Name','Email','Phone','Community','Flat','District']].concat(list.map(u=>[u.name,u.email,u.phone,u.societyName,u.flat,u.district||''])),'customers.csv');
     });
     return `<h2>Customers</h2><p class="sub">${list.length} registered customers</p>
       <div class="panel"><div class="toolbar"><input class="inp" id="cq" placeholder="Search name, phone, community… (Enter)" value="${esc(term)}"><button class="btn btn-line btn-sm" id="cexp">Export CSV</button></div>
       <table class="tbl"><tr><th>Name</th><th>Contact</th><th>Community / Address</th><th>Status</th></tr>
-      ${list.map(u=>`<tr><td><b>${esc(u.name||u.waProfileName||'Customer')}</b>${u.source==='whatsapp'?' <span class="badge">WhatsApp</span>':''}</td><td>${u.email?`${esc(u.email)}<br>`:''}<small>${esc(u.phone||'')}</small></td><td>${esc(u.societyName||'—')}<br><small class="muted">${esc([u.flat,u.district,u.pincode].filter(Boolean).join(', '))}</small></td><td>${u.blocked?'<span class="badge cancelled">Blocked</span>':'<span class="badge confirmed">Active</span>'}</td></tr>`).join('')||'<tr><td colspan=4 class="muted">No customers yet.</td></tr>'}</table></div>`;
+      ${list.map(u=>`<tr><td><b>${esc(u.name||u.waProfileName||'Customer')}</b>${u.source==='whatsapp'?' <span class="badge">WhatsApp</span>':''}</td><td>${u.email?`${esc(u.email)}<br>`:''}<small>${esc(u.phone||'')}</small></td><td>${esc(u.societyName||'—')}<br><small class="muted">${esc([u.flat,u.district].filter(Boolean).join(', '))}</small></td><td>${u.blocked?'<span class="badge cancelled">Blocked</span>':'<span class="badge confirmed">Active</span>'}</td></tr>`).join('')||'<tr><td colspan=4 class="muted">No customers yet.</td></tr>'}</table></div>`;
   }
 
   /* ---------- Blog ---------- */

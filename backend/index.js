@@ -717,7 +717,7 @@ async function autoReplyTo(message) {
     const products = await listActiveProducts();
     const rows = products.map((p) => ({ id: `cut:${p.id}`, title: p.name, description: `₹${p.price}/kg` }));
     const welcome = (process.env.WHATSAPP_WELCOME_TEXT || '').trim() || "Welcome to Let's Meat! 🥩";
-    const savedAddr = [user.flat, user.societyName, user.district, user.pincode].filter(Boolean).join(', ');
+    const savedAddr = [user.flat, user.societyName, user.district].filter(Boolean).join(', ');
     const greeting = user.name
       ? `Welcome back, *${user.name}*! 🥩${savedAddr ? `\n📍 *Address:* ${savedAddr}` : ''}`
       : welcome;
@@ -817,7 +817,6 @@ async function autoReplyTo(message) {
       `👤 *Customer:* ${custName} (${custPhone})`,
       `🏢 *Building:* ${nextDraft.flat}, ${nextDraft.societyName}`,
       `🗺️ *District:* ${nextDraft.district || 'Hyderabad'}`,
-      `📮 *Pincode:* ${nextDraft.pincode || '—'}`,
       `🚚 *Delivery:* Sunday before 8 AM (${nextDraft.weekend})`,
     ].join('\n');
     await sendButtons(
@@ -901,14 +900,6 @@ async function autoReplyTo(message) {
           const resolved = await resolveSociety(user.societyKey);
           if (resolved?.district) draft.district = resolved.district;
         }
-        if (!user.pincode) {
-          await sendText(
-            `Building: *${draft.flat}, ${draft.societyName}*${draft.district ? ` (${draft.district})` : ''}\n\nPlease enter your *6-digit Pincode* (e.g. 500081):`,
-            { step: 'pincode', draft, updatedAt: Date.now() }
-          );
-          return;
-        }
-        draft.pincode = user.pincode;
         await sendConfirm(draft);
         return;
       }
@@ -1026,24 +1017,9 @@ async function autoReplyTo(message) {
       return;
     }
     draft.flat = flatVal;
-    await sendText("Enter your *6-digit Pincode* (e.g. 500081):", { step: 'pincode', draft, updatedAt: Date.now() });
-    return;
-  }
-
-  if (state.step === 'pincode') {
-    if (interactiveId) {
-      await sendText("Please type your *6-digit Pincode* (e.g. 500081):", { ...state, updatedAt: Date.now() });
-      return;
-    }
-    const pin = rawText.replace(/\D/g, '').slice(0, 6);
-    if (!/^[1-9]\d{5}$/.test(pin)) {
-      await sendText("Please enter a valid *6-digit Pincode* (e.g. 500081):", { ...state, updatedAt: Date.now() });
-      return;
-    }
-    draft.pincode = pin;
     await db.collection('users').updateOne(
       { _id: uid },
-      { $set: { societyKey: draft.societyKey, societyName: draft.societyName, address: draft.address || '', district: draft.district || '', flat: draft.flat, pincode: draft.pincode } },
+      { $set: { societyKey: draft.societyKey, societyName: draft.societyName, address: draft.address || '', district: draft.district || '', flat: draft.flat } },
       { upsert: true }
     );
     if (!draft.productId) {
@@ -1081,7 +1057,6 @@ async function autoReplyTo(message) {
             societyKey: draft.societyKey,
             societyName: draft.societyName,
             district: draft.district || '',
-            pincode: draft.pincode || '',
             slot: draft.slot,
             weekend: draft.weekend,
             notes: 'Ordered via WhatsApp',
@@ -1099,7 +1074,7 @@ async function autoReplyTo(message) {
       }
       await db.collection('users').updateOne(
         { _id: uid },
-        { $set: { societyKey: draft.societyKey, societyName: draft.societyName, district: draft.district || '', pincode: draft.pincode || '', flat: draft.flat, lastOrderAt: Date.now() } },
+        { $set: { societyKey: draft.societyKey, societyName: draft.societyName, district: draft.district || '', flat: draft.flat, lastOrderAt: Date.now() } },
         { upsert: true }
       );
       const totalAmt = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
@@ -1144,15 +1119,15 @@ async function autoReplyTo(message) {
         } catch (err) {
           console.error('Razorpay link creation failed:', err.message);
           await sendText(
-            `Order *${createdIds.join(', ')}* is saved (*pending payment*), but the payment link could not be generated right now. Reply *HUMAN* to get a payment link from our team.`,
+            `Order *${createdIds.join(', ')}* is saved (*pending payment*), but the payment link could not be generated right now. Reply *MENU* to try again.`,
             null
           );
           return;
         }
       }
 
-      await sendText(`Order *${createdIds.join(', ')}* confirmed! 🥩\n${itemSummary}\nTotal: *₹${totalAmt}* · Sunday before 8 AM (${draft.weekend})\n\nReply *MENU* to order again or *HUMAN* to chat with us.`, null);
-      const fullAddr = [draft.flat, draft.societyName, draft.district, draft.pincode].filter(Boolean).join(', ');
+      await sendText(`Order *${createdIds.join(', ')}* confirmed! 🥩\n${itemSummary}\nTotal: *₹${totalAmt}* · Sunday before 8 AM (${draft.weekend})\n\nReply *MENU* to order again.`, null);
+      const fullAddr = [draft.flat, draft.societyName, draft.district].filter(Boolean).join(', ');
       const adminAlert = [
         '🔔 *New Order Confirmed!*',
         `🆔 *Order ID:* ${createdIds.join(', ')}`,
@@ -1270,8 +1245,9 @@ async function confirmRazorpayPayment({ paymentLinkId, paymentId }) {
       `✅ *Payment Received — Order ${shortIds.join(', ')} Confirmed!* 🥩`,
       ...itemLines,
       `💰 *Paid:* ₹${totalAmt}`,
+      ...(paymentId ? [`💳 *Payment ID:* ${paymentId}`] : []),
       `🚚 *Delivery:* Sunday before 8 AM (${first.weekend || ''})`,
-      `\nReply *MENU* to order again or *HUMAN* to chat with us.`,
+      `\nReply *MENU* to order again.`,
     ].join('\n');
     sendWhatsAppText(custWa, custMsg)
       .then((sent) => recordOutboundMessage({ wamid: sent?.messages?.[0]?.id, convId: custWa, text: custMsg, via: 'payment_confirmed' }))
@@ -1279,7 +1255,7 @@ async function confirmRazorpayPayment({ paymentLinkId, paymentId }) {
   }
 
   if (whatsappAccessToken && whatsappPhoneNumberId) {
-    const fullAddr = [first.flat, first.societyName, first.district, first.pincode].filter(Boolean).join(', ');
+    const fullAddr = [first.flat, first.societyName, first.district].filter(Boolean).join(', ');
     const adminAlert = [
       '🔔 *New Paid Order Confirmed!*',
       `🆔 *Order ID:* ${shortIds.join(', ')}`,
@@ -2089,12 +2065,13 @@ app.put('/api/db/:collection/:id', asyncHandler(async (req, res) => {
         };
         const nextStatus = data.status || prevOrder.status || 'confirmed';
         const nextPay = data.payment?.status || prevOrder.payment?.status || (nextStatus === 'pending_payment' ? 'pending' : 'paid');
+        const payId = data.payment?.paymentId || prevOrder.payment?.paymentId || '';
         const shortId = req.params.id.slice(-6).toUpperCase();
         const msg = [
           `📦 *Order #${shortId} Update*`,
           `🥩 *Cut:* ${prevOrder.productName || 'Order'} (${prevOrder.weightKg || ''} kg)`,
           `📋 *Status:* ${STATUS_LABELS[nextStatus] || nextStatus}`,
-          `💳 *Payment:* ${nextPay}`,
+          `💳 *Payment:* ${nextPay}${payId ? ` (${payId})` : ''}`,
           `🚚 *Delivery:* Sunday before 8 AM (${prevOrder.weekend || ''})`,
         ].join('\n');
         sendWhatsAppText(toWa, msg)
