@@ -909,6 +909,12 @@ async function autoReplyTo(message) {
     }
     draft.items = items;
 
+    await sendText(
+      '📍 We are delivering IT sectors from (Miyapur to Tellapur).',
+      { step: 'weight', draft, updatedAt: Date.now() }
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10000));
+
     const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
     const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
     await sendButtons(
