@@ -1682,7 +1682,7 @@ function loadBaseSocieties() {
   const map = new Map();
   try {
     const sandbox = { window: {} };
-    vm.runInNewContext(fs.readFileSync(path.join(frontendDir, 'js', 'societies.js'), 'utf8'), sandbox, { timeout: 5000 });
+    vm.runInNewContext(fs.readFileSync(path.join(frontendDir, 'js', 'societies_curated.js'), 'utf8'), sandbox, { timeout: 5000 });
     const districts = sandbox.window.LM_DISTRICTS || [];
     for (const [n, a, d] of sandbox.window.LM_SOCIETIES || []) map.set(socKey(n, a, d), { name: String(n), area: String(a || ''), district: String(districts[d] || '') });
   } catch (err) {
