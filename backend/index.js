@@ -727,8 +727,8 @@ async function autoReplyTo(message) {
   };
 
   const askCommunity = async (nextDraft, prefix = '') => {
-    const msg = prefix ? `${prefix}\n\nType your *building / community name* to search, or tap *Others*.` : "Type your *building / community name* to search (e.g. My Home Ankura), or tap *Others*.";
-    await sendButtons(msg, [{ id: 'addr_other', title: 'Others' }], { step: 'community', draft: nextDraft, updatedAt: Date.now() });
+    const msg = prefix ? `${prefix}\n\nType your *building / community name* to search:` : "Type your *building / community name* to search (e.g. Aparna Sarovar Zenith):";
+    await sendText(msg, { step: 'community', draft: nextDraft, updatedAt: Date.now() });
   };
 
   const hasSavedAddr = Boolean(
@@ -943,16 +943,12 @@ async function autoReplyTo(message) {
     }
     if (matches.length > 1) {
       draft.societyChoices = matches.map((m) => ({ key: m.key, name: m.name, area: m.area, district: m.district || '' }));
-      const rows = [
-        ...matches.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || m.district || '' })),
-        { id: 'soc:other', title: 'Others', description: 'Enter a custom address' },
-      ];
-      await sendList("Select your building (or choose *Others*):", 'Choose Building', rows, { step: 'community_pick', draft, updatedAt: Date.now() });
+      const rows = matches.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || m.district || '' }));
+      await sendList("Select your building:", 'Choose Building', rows, { step: 'community_pick', draft, updatedAt: Date.now() });
       return;
     }
-    await sendButtons(
-      `Couldn't find "${rawText.slice(0, 60)}" in our list. Type another name or tap *Others* to enter your address:`,
-      [{ id: 'addr_other', title: 'Others' }],
+    await sendText(
+      `Couldn't find "${rawText.slice(0, 60)}" in our list. Please type another building / community name:`,
       { ...state, draft, updatedAt: Date.now() }
     );
     return;
@@ -968,10 +964,7 @@ async function autoReplyTo(message) {
     const idx = lower.startsWith('soc:') ? Number(lower.slice(4)) : (/^\d+$/.test(lower) ? Number(lower) - 1 : -1);
     const picked = (idx >= 0 && idx < choices.length) ? choices[idx] : null;
     if (!picked) {
-      const rows = [
-        ...choices.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || '' })),
-        { id: 'soc:other', title: 'Others', description: 'Enter a custom address' },
-      ];
+      const rows = choices.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || '' }));
       await sendList("Please select your building:", 'Choose Building', rows, { ...state, updatedAt: Date.now() });
       return;
     }
