@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import jwt from 'jsonwebtoken';
-import { MongoClient } from 'mongodb';
+import pg from 'pg';
 
 const app = express();
 app.disable('x-powered-by');
@@ -17,7 +17,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendDir = path.resolve(__dirname, '..', 'frontend');
 const PORT = Number(process.env.PORT || 4173);
 const isProd = process.env.NODE_ENV === 'production';
-const mongoUri = process.env.MONGODB_URI;
+const databaseUrl = (process.env.DATABASE_URL || process.env.SUPABASE_DB_URL || '').trim();
 const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 const razorpayKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
 const razorpayKeySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
@@ -34,8 +34,8 @@ if (!jwtSecret || jwtSecret === 'replace-with-a-long-random-secret' || jwtSecret
   console.warn('Warning: Using ephemeral dev JWT_SECRET. Set a strong JWT_SECRET in backend/.env.');
 }
 
-if (!mongoUri) {
-  console.error('MONGODB_URI is required. Copy backend/.env.example to backend/.env and add your MongoDB connection string.');
+if (!databaseUrl) {
+  console.error('DATABASE_URL is required. Copy backend/.env.example to backend/.env and add your Supabase Postgres connection string.');
 }
 
 const allowedOrigins = (process.env.FRONTEND_ORIGIN || '')
@@ -43,7 +43,7 @@ const allowedOrigins = (process.env.FRONTEND_ORIGIN || '')
   .map((s) => s.trim())
   .filter(Boolean);
 
-const client = mongoUri ? new MongoClient(mongoUri, { maxPoolSize: 10, minPoolSize: 0, autoSelectFamily: false }) : null;
+const pool = databaseUrl ? new pg.Pool({ connectionString: databaseUrl, ssl: { rejectUnauthorized: false }, max: 10 }) : null;
 let db;
 
 /* ---------------- Security Headers & CORS ---------------- */
@@ -1550,20 +1550,230 @@ function sanitizeDoc(val) {
   return val;
 }
 
+function createPgDb(pgPool) {
+  const getPath = (obj, keyPath) => {
+    if (!obj || typeof obj !== 'object') return undefined;
+    if (Object.prototype.hasOwnProperty.call(obj, keyPath)) return obj[keyPath];
+    let cur = obj;
+    for (const part of String(keyPath).split('.')) {
+      if (cur == null || typeof cur !== 'object') return undefined;
+      cur = cur[part];
+    }
+    return cur;
+  };
+  const setPath = (obj, keyPath, val) => {
+    const parts = String(keyPath).split('.');
+    let cur = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const k = parts[i];
+      if (!cur[k] || typeof cur[k] !== 'object' || Array.isArray(cur[k])) cur[k] = {};
+      cur = cur[k];
+    }
+    cur[parts[parts.length - 1]] = val instanceof Date ? val.toISOString() : val;
+  };
+  const unsetPath = (obj, keyPath) => {
+    const parts = String(keyPath).split('.');
+    let cur = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!cur || typeof cur !== 'object') return;
+      cur = cur[parts[i]];
+    }
+    if (cur && typeof cur === 'object') delete cur[parts[parts.length - 1]];
+  };
+  const normCmp = (v) => (v instanceof Date ? v.getTime() : (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? Date.parse(v) : v));
+  const matchesFilter = (doc, filter = {}) => {
+    for (const [k, cond] of Object.entries(filter)) {
+      const val = getPath(doc, k);
+      if (cond && typeof cond === 'object' && !Array.isArray(cond) && !(cond instanceof Date) && !(cond instanceof RegExp)) {
+        if ('$in' in cond && !cond.$in.includes(val)) return false;
+        if ('$ne' in cond && val === cond.$ne) return false;
+        if ('$gt' in cond && !(normCmp(val) > normCmp(cond.$gt))) return false;
+        if ('$gte' in cond && !(normCmp(val) >= normCmp(cond.$gte))) return false;
+        if ('$lt' in cond && !(normCmp(val) < normCmp(cond.$lt))) return false;
+        if ('$lte' in cond && !(normCmp(val) <= normCmp(cond.$lte))) return false;
+      } else if (cond instanceof RegExp) {
+        if (!cond.test(String(val ?? ''))) return false;
+      } else if (val !== cond) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const applyUpdate = (base, update) => {
+    const next = { ...base };
+    if (update.$set) {
+      for (const [k, v] of Object.entries(update.$set)) {
+        if (k === '_id') continue;
+        setPath(next, k, v);
+      }
+    }
+    if (update.$inc) {
+      for (const [k, amt] of Object.entries(update.$inc)) {
+        setPath(next, k, (Number(getPath(next, k)) || 0) + Number(amt));
+      }
+    }
+    if (update.$unset) {
+      for (const k of Object.keys(update.$unset)) unsetPath(next, k);
+    }
+    return next;
+  };
+  const toDoc = (row) => ({ _id: row.id, ...(row.data || {}) });
+
+  return {
+    async command() {
+      await pgPool.query('SELECT 1');
+      return { ok: 1 };
+    },
+    collection(col) {
+      return {
+        find(filter = {}) {
+          let sortSpec = null;
+          let limitNum = null;
+          const cursor = {
+            sort(s) { sortSpec = s; return cursor; },
+            limit(n) { limitNum = n; return cursor; },
+            async toArray() {
+              const r = (typeof filter._id === 'string')
+                ? await pgPool.query('SELECT id, data FROM lm_docs WHERE col = $1 AND id = $2', [col, filter._id])
+                : await pgPool.query('SELECT id, data FROM lm_docs WHERE col = $1', [col]);
+              let docs = r.rows.map(toDoc).filter((d) => matchesFilter(d, filter));
+              if (sortSpec) {
+                const entries = Object.entries(sortSpec);
+                docs.sort((a, b) => {
+                  for (const [k, dir] of entries) {
+                    const av = getPath(a, k) ?? 0;
+                    const bv = getPath(b, k) ?? 0;
+                    if (av < bv) return dir < 0 ? 1 : -1;
+                    if (av > bv) return dir < 0 ? -1 : 1;
+                  }
+                  return 0;
+                });
+              }
+              if (typeof limitNum === 'number') docs = docs.slice(0, limitNum);
+              return docs;
+            },
+          };
+          return cursor;
+        },
+        async findOne(filter = {}) {
+          if (typeof filter._id === 'string' && Object.keys(filter).length === 1) {
+            const r = await pgPool.query('SELECT id, data FROM lm_docs WHERE col = $1 AND id = $2', [col, filter._id]);
+            return r.rows[0] ? toDoc(r.rows[0]) : null;
+          }
+          const docs = await this.find(filter).limit(1).toArray();
+          return docs[0] || null;
+        },
+        async insertOne(doc) {
+          const id = String(doc._id || crypto.randomBytes(10).toString('base64url'));
+          const data = { ...doc };
+          delete data._id;
+          await pgPool.query('INSERT INTO lm_docs (col, id, data) VALUES ($1, $2, $3::jsonb)', [col, id, JSON.stringify(data)]);
+          return { insertedId: id };
+        },
+        async updateOne(filter, update, opts = {}) {
+          const c = await pgPool.connect();
+          try {
+            await c.query('BEGIN');
+            const r = (typeof filter._id === 'string')
+              ? await c.query('SELECT id, data FROM lm_docs WHERE col = $1 AND id = $2 FOR UPDATE', [col, filter._id])
+              : await c.query('SELECT id, data FROM lm_docs WHERE col = $1 FOR UPDATE', [col]);
+            const existing = r.rows.map(toDoc).find((d) => matchesFilter(d, filter));
+            if (existing) {
+              const next = applyUpdate(existing, update);
+              const { _id, ...data } = next;
+              await c.query('UPDATE lm_docs SET data = $3::jsonb, updated_at = now() WHERE col = $1 AND id = $2', [col, existing._id, JSON.stringify(data)]);
+            } else if (opts.upsert) {
+              const id = typeof filter._id === 'string' ? filter._id : crypto.randomBytes(10).toString('base64url');
+              const seed = {};
+              for (const [k, v] of Object.entries(filter)) {
+                if (k !== '_id' && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')) seed[k] = v;
+              }
+              const next = applyUpdate(seed, update);
+              delete next._id;
+              await c.query('INSERT INTO lm_docs (col, id, data) VALUES ($1, $2, $3::jsonb) ON CONFLICT (col, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()', [col, id, JSON.stringify(next)]);
+            }
+            await c.query('COMMIT');
+          } catch (e) {
+            await c.query('ROLLBACK').catch(() => {});
+            throw e;
+          } finally {
+            c.release();
+          }
+        },
+        async updateMany(filter, update) {
+          const docs = await this.find(filter).toArray();
+          for (const d of docs) {
+            const next = applyUpdate(d, update);
+            const { _id, ...data } = next;
+            await pgPool.query('UPDATE lm_docs SET data = $3::jsonb, updated_at = now() WHERE col = $1 AND id = $2', [col, d._id, JSON.stringify(data)]);
+          }
+        },
+        async replaceOne(filter, doc, opts = {}) {
+          const id = typeof filter._id === 'string' ? filter._id : (await this.findOne(filter))?._id;
+          if (!id && !opts.upsert) return;
+          const targetId = id || crypto.randomBytes(10).toString('base64url');
+          const data = { ...doc };
+          delete data._id;
+          await pgPool.query(
+            'INSERT INTO lm_docs (col, id, data) VALUES ($1, $2, $3::jsonb) ON CONFLICT (col, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()',
+            [col, targetId, JSON.stringify(data)]
+          );
+        },
+        async findOneAndUpdate(filter, update, opts = {}) {
+          const c = await pgPool.connect();
+          try {
+            await c.query('BEGIN');
+            const r = await c.query('SELECT id, data FROM lm_docs WHERE col = $1 FOR UPDATE', [col]);
+            const existing = r.rows.map(toDoc).find((d) => matchesFilter(d, filter));
+            if (!existing) {
+              await c.query('COMMIT');
+              return null;
+            }
+            const next = applyUpdate(existing, update);
+            const { _id, ...data } = next;
+            await c.query('UPDATE lm_docs SET data = $3::jsonb, updated_at = now() WHERE col = $1 AND id = $2', [col, existing._id, JSON.stringify(data)]);
+            await c.query('COMMIT');
+            return opts.returnDocument === 'after' ? next : existing;
+          } catch (e) {
+            await c.query('ROLLBACK').catch(() => {});
+            throw e;
+          } finally {
+            c.release();
+          }
+        },
+        async deleteOne(filter) {
+          const doc = await this.findOne(filter);
+          if (doc) await pgPool.query('DELETE FROM lm_docs WHERE col = $1 AND id = $2', [col, doc._id]);
+        },
+        async deleteMany(filter = {}) {
+          const docs = await this.find(filter).toArray();
+          if (!docs.length) return;
+          await pgPool.query('DELETE FROM lm_docs WHERE col = $1 AND id = ANY($2::text[])', [col, docs.map((d) => d._id)]);
+        },
+        async countDocuments(filter = {}) {
+          const docs = await this.find(filter).toArray();
+          return docs.length;
+        },
+      };
+    },
+  };
+}
+
 async function connect() {
-  if (!client) throw new Error('MongoDB is not configured');
-  await client.connect();
-  db = client.db(process.env.MONGODB_DB || 'letsmeat');
-  await Promise.all([
-    db.collection('otpCodes').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
-    db.collection('orders').createIndex({ uid: 1, createdAt: -1 }),
-    db.collection('orders').createIndex({ weekend: 1 }),
-    db.collection('walletTx').createIndex({ uid: 1, createdAt: -1 }),
-    db.collection('requests').createIndex({ createdAt: -1 }),
-    db.collection('whatsappMessages').createIndex({ phone: 1, receivedAt: -1 }),
-    db.collection('whatsappConversations').createIndex({ lastMessageAt: -1 }),
-    db.collection('whatsappConversations').createIndex({ bsuid: 1 }, { sparse: true }),
-  ]).catch((e) => console.error('Index creation failed (continuing):', e.message));
+  if (!pool) throw new Error('Supabase DATABASE_URL is not configured');
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS lm_docs (
+      col TEXT NOT NULL,
+      id TEXT NOT NULL,
+      data JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (col, id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_lm_docs_col ON lm_docs (col);
+    CREATE INDEX IF NOT EXISTS idx_lm_docs_data_gin ON lm_docs USING GIN (data);
+    ALTER TABLE lm_docs ENABLE ROW LEVEL SECURITY;
+  `);
+  db = createPgDb(pool);
 }
 
 function requireDb(_req, res, next) {
@@ -2287,16 +2497,16 @@ app.get('*', (_req, res) => res.sendFile(path.join(frontendDir, 'index.html')));
 const server = app.listen(PORT, () => console.log(`Lets Meat backend running on port ${PORT}`));
 
 async function connectWithRetry() {
-  if (!client) return;
+  if (!pool) return;
   let delay = 2000;
   for (;;) {
     try {
       await connect();
-      console.log('MongoDB connected.');
+      console.log('Supabase Postgres connected.');
       return;
     } catch (err) {
       db = undefined;
-      console.error(`MongoDB connection failed (${err.message}). Retrying in ${delay / 1000}s.`);
+      console.error(`Supabase connection failed (${err.message}). Retrying in ${delay / 1000}s.`);
       await new Promise((r) => setTimeout(r, delay));
       delay = Math.min(delay * 2, 30_000);
     }
@@ -2309,6 +2519,6 @@ process.on('unhandledRejection', (reason) => console.error('Unhandled rejection:
 process.on('uncaughtException', (err) => { console.error('Uncaught exception:', err); process.exit(1); });
 process.on('SIGTERM', () => {
   console.log('SIGTERM received, shutting down.');
-  server.close(() => client?.close().finally(() => process.exit(0)));
+  server.close(() => pool?.end().finally(() => process.exit(0)));
   setTimeout(() => process.exit(0), 8000).unref();
 });
