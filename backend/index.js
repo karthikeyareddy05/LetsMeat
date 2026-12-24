@@ -732,7 +732,7 @@ async function autoReplyTo(message) {
     'LANSUM EDEN GARDENS', 'ASBL Lakeside',
   ];
   const sendCommonCommunities = async (nextDraft, prefix = '') => {
-    const all = await listAllSocieties();
+    const all = [...baseSocieties.entries()].map(([key, s]) => ({ key, ...s }));
     const byLower = new Map(all.map((s) => [s.name.toLowerCase(), s]));
     const common = COMMON_COMMUNITY_NAMES.map((n) => byLower.get(n.toLowerCase())).filter(Boolean);
     const list = common.length ? common.slice(0, 10) : all.slice(0, 10);
