@@ -726,11 +726,6 @@ async function autoReplyTo(message) {
     await sendList(body, 'Choose Cut', rows, { step: 'cut', draft: nextDraft, updatedAt: Date.now() });
   };
 
-  const askCommunity = async (nextDraft, prefix = '') => {
-    const msg = prefix ? `${prefix}\n\nType your *building / community name* to search:` : "Type your *building / community name* to search (e.g. Aparna Sarovar Zenith):";
-    await sendText(msg, { step: 'community', draft: nextDraft, updatedAt: Date.now() });
-  };
-
   const COMMON_COMMUNITY_NAMES = [
     'APARNA SAROVAR ZENITH', 'MY HOME MANGALA', 'MY HOME TRIDASA', 'MY HOME VYOMA',
     'PRESTIGE BEVERLY HILLS', 'HONER AQUANTIS', 'BOLLINENI BION', 'APARNA LUXOR PARK',
@@ -743,8 +738,12 @@ async function autoReplyTo(message) {
     const list = common.length ? common.slice(0, 10) : all.slice(0, 10);
     nextDraft.societyChoices = list.map((m) => ({ key: m.key, name: m.name, area: m.area, district: m.district || '' }));
     const rows = list.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || m.district || '' }));
-    const msg = prefix || 'Pick a common community below, or type your building name to search:';
+    const msg = prefix || 'Pick a community below, or type your *building name* to search:';
     await sendList(msg, 'Choose Community', rows, { step: 'community_pick', draft: nextDraft, updatedAt: Date.now() });
+  };
+  const askCommunity = async (nextDraft, prefix = '') => {
+    const msg = prefix ? `${prefix}\n\nPick a community below, or type your *building name* to search:` : 'Pick a community below, or type your *building name* to search:';
+    await sendCommonCommunities(nextDraft, msg);
   };
 
   const hasSavedAddr = Boolean(
@@ -944,8 +943,8 @@ async function autoReplyTo(message) {
   }
 
   if (state.step === 'community') {
-    if (lower === 'addr_other' || lower === 'other' || lower === 'others') {
-      await sendText("Please enter your *full delivery address*:", { step: 'other_address', draft, updatedAt: Date.now() });
+    if (/^(no|nope|nah|none|n\/a|na|change|back|wrong|not this|addr_other|other|others)$/i.test(lower)) {
+      await sendCommonCommunities(draft, "No problem! Pick a common community below, or type your building name to search:");
       return;
     }
     const matches = await searchSocieties(rawText, 9);
@@ -971,9 +970,8 @@ async function autoReplyTo(message) {
   }
 
   if (state.step === 'community_pick') {
-    if (lower === 'soc:other' || lower === 'addr_other' || lower === 'other' || lower === 'others') {
-      delete draft.societyChoices;
-      await sendText("Please enter your *full delivery address*:", { step: 'other_address', draft, updatedAt: Date.now() });
+    if (/^(no|nope|nah|none|n\/a|na|change|back|wrong|not this|soc:other|addr_other|other|others)$/i.test(lower)) {
+      await sendCommonCommunities(draft, "No problem! Pick a common community below, or type your building name to search:");
       return;
     }
     const choices = draft.societyChoices || [];
