@@ -1672,6 +1672,9 @@ function createPgDb(pgPool) {
         },
         async updateOne(filter, update, opts = {}) {
           const c = await pgPool.connect();
+          let matchedCount = 0;
+          let modifiedCount = 0;
+          let upsertedCount = 0;
           try {
             await c.query('BEGIN');
             const r = (typeof filter._id === 'string')
@@ -1679,9 +1682,11 @@ function createPgDb(pgPool) {
               : await c.query('SELECT id, data FROM lm_docs WHERE col = $1 FOR UPDATE', [col]);
             const existing = r.rows.map(toDoc).find((d) => matchesFilter(d, filter));
             if (existing) {
+              matchedCount = 1;
               const next = applyUpdate(existing, update);
               const { _id, ...data } = next;
               await c.query('UPDATE lm_docs SET data = $3::jsonb, updated_at = now() WHERE col = $1 AND id = $2', [col, existing._id, JSON.stringify(data)]);
+              modifiedCount = 1;
             } else if (opts.upsert) {
               const id = typeof filter._id === 'string' ? filter._id : crypto.randomBytes(10).toString('base64url');
               const seed = {};
@@ -1691,8 +1696,10 @@ function createPgDb(pgPool) {
               const next = applyUpdate(seed, update);
               delete next._id;
               await c.query('INSERT INTO lm_docs (col, id, data) VALUES ($1, $2, $3::jsonb) ON CONFLICT (col, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()', [col, id, JSON.stringify(next)]);
+              upsertedCount = 1;
             }
             await c.query('COMMIT');
+            return { acknowledged: true, matchedCount, modifiedCount, upsertedCount };
           } catch (e) {
             await c.query('ROLLBACK').catch(() => {});
             throw e;
@@ -1707,6 +1714,7 @@ function createPgDb(pgPool) {
             const { _id, ...data } = next;
             await pgPool.query('UPDATE lm_docs SET data = $3::jsonb, updated_at = now() WHERE col = $1 AND id = $2', [col, d._id, JSON.stringify(data)]);
           }
+          return { acknowledged: true, matchedCount: docs.length, modifiedCount: docs.length, upsertedCount: 0 };
         },
         async replaceOne(filter, doc, opts = {}) {
           const id = typeof filter._id === 'string' ? filter._id : (await this.findOne(filter))?._id;
