@@ -709,7 +709,7 @@ async function autoReplyTo(message) {
 
   let state = conv?.botState;
   const expired = !state || !state.updatedAt || (Date.now() - state.updatedAt > BOT_SESSION_TTL_MS);
-  const wantsRestart = /^(hi|hello|hey|menu|order|start|restart|reset|cancel|order_restart|order_cancel)$/i.test(lower)
+  const wantsRestart = /^(hi|hello|hey|menu|order|start|restart|reset|cancel|order_cancel)$/i.test(lower)
     || lower.includes('would like to place an order')
     || lower.includes('start ordering');
 
@@ -892,19 +892,37 @@ async function autoReplyTo(message) {
     const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
     const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
     await sendButtons(
-      `🛒 *Your Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}\n\nWant to add another cut, or proceed?`,
-      [{ id: 'cart_add', title: 'Add Another Cut' }, { id: 'cart_done', title: 'Proceed' }, { id: 'order_cancel', title: 'Cancel' }],
+      `🛒 *Your Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}\n\nWant to add/modify a cut, or proceed?`,
+      [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Proceed' }],
       { step: 'more_cuts', draft, updatedAt: Date.now() }
     );
     return;
   }
 
   if (state.step === 'more_cuts') {
-    if (lower === 'cart_add' || lower === 'add' || lower === 'add another cut') {
-      await sendMenu('Choose another cut to add to your order:', draft);
+    if (lower === 'cart_add' || lower === 'add' || lower === 'add / update cut' || lower === 'add another cut') {
+      await sendMenu('Choose a cut to add or update its weight:', draft);
       return;
     }
-    if (lower === 'cart_done' || lower === 'proceed' || lower === 'done' || lower === 'yes') {
+    if (lower === 'cart_remove' || lower === 'remove a cut' || lower === 'remove') {
+      const items = Array.isArray(draft.items) ? draft.items : [];
+      if (!items.length) {
+        await sendMenu('Your cart is empty.', {});
+        return;
+      }
+      const rows = [
+        ...items.map((it, i) => ({ id: `rm:${i}`, title: `Remove ${it.productName}`, description: `${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}` })),
+        { id: 'rm:all', title: 'Clear Entire Cart', description: 'Start fresh with a new cut' },
+      ];
+      await sendList('Select a cut to remove from your cart:', 'Remove Cut', rows, { step: 'cart_remove', draft, updatedAt: Date.now() });
+      return;
+    }
+    if (lower === 'cart_done' || lower === 'proceed' || lower === 'done' || lower === 'yes' || lower === 'back to summary') {
+      const items = Array.isArray(draft.items) ? draft.items : [];
+      if (!items.length && !draft.productId) {
+        await sendMenu('Your cart is empty.', {});
+        return;
+      }
       if (hasSavedAddr) {
         draft.societyKey = user.societyKey;
         draft.societyName = user.societyName;
@@ -922,9 +940,44 @@ async function autoReplyTo(message) {
       return;
     }
     await sendButtons(
-      "Tap *Add Another Cut* to add more items, or *Proceed* to continue.",
-      [{ id: 'cart_add', title: 'Add Another Cut' }, { id: 'cart_done', title: 'Proceed' }, { id: 'order_cancel', title: 'Cancel' }],
+      "Tap *Add / Update Cut* to add or change items, *Remove a Cut* to drop an item, or *Proceed* to continue.",
+      [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Proceed' }],
       { ...state, updatedAt: Date.now() }
+    );
+    return;
+  }
+
+  if (state.step === 'cart_remove') {
+    const items = Array.isArray(draft.items) ? [...draft.items] : [];
+    if (lower === 'rm:all') {
+      await sendMenu('Cart cleared.', {});
+      return;
+    }
+    const idx = lower.startsWith('rm:') ? Number(lower.slice(3)) : -1;
+    if (idx >= 0 && idx < items.length) {
+      const removed = items.splice(idx, 1)[0];
+      draft.items = items;
+      if (!items.length) {
+        delete draft.productId;
+        delete draft.productName;
+        delete draft.pricePerKg;
+        delete draft.weightKg;
+        await sendMenu(`Removed *${removed.productName}*. Your cart is now empty.`, {});
+        return;
+      }
+      const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
+      const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
+      await sendButtons(
+        `Removed *${removed.productName}*.\n\n🛒 *Updated Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}`,
+        [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Proceed' }],
+        { step: 'more_cuts', draft, updatedAt: Date.now() }
+      );
+      return;
+    }
+    await sendButtons(
+      'Choose an option below to modify your cart:',
+      [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Proceed' }],
+      { step: 'more_cuts', draft, updatedAt: Date.now() }
     );
     return;
   }
@@ -1064,6 +1117,24 @@ async function autoReplyTo(message) {
   if (state.step === 'confirm') {
     if (lower === 'order_addr' || lower === 'edit address') {
       await askCommunity(draft, "Let's update your delivery address.");
+      return;
+    }
+    if (lower === 'order_restart' || lower === 'change cuts') {
+      const items = (Array.isArray(draft.items) && draft.items.length)
+        ? draft.items
+        : (draft.productId ? [{ productId: draft.productId, productName: draft.productName, pricePerKg: draft.pricePerKg, weightKg: draft.weightKg }] : []);
+      draft.items = items;
+      if (!items.length) {
+        await sendMenu('Choose a cut to start your order:', {});
+        return;
+      }
+      const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
+      const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
+      await sendButtons(
+        `🛒 *Current Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}\n\nWhat would you like to change?`,
+        [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Back to Summary' }],
+        { step: 'more_cuts', draft, updatedAt: Date.now() }
+      );
       return;
     }
     if (lower === 'order_confirm' || /^(yes|y|confirm|ok|sure)$/i.test(lower)) {
