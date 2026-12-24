@@ -885,8 +885,12 @@ async function autoReplyTo(message) {
     const item = { productId: draft.productId, productName: draft.productName, pricePerKg: draft.pricePerKg, weightKg };
     const items = Array.isArray(draft.items) ? [...draft.items] : [];
     const existingIdx = items.findIndex((x) => x.productId === item.productId);
-    if (existingIdx >= 0) items[existingIdx] = item;
-    else items.push(item);
+    if (existingIdx >= 0) {
+      const combinedWeight = Math.round(((Number(items[existingIdx].weightKg) || 0) + weightKg) * 100) / 100;
+      items[existingIdx] = { ...item, weightKg: combinedWeight };
+    } else {
+      items.push(item);
+    }
     draft.items = items;
 
     const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
