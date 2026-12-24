@@ -909,12 +909,6 @@ async function autoReplyTo(message) {
     }
     draft.items = items;
 
-    await sendText(
-      '📍 Currently delivering across IT sectors from *Miyapur to Tellapur* — expanding to nearby areas very soon! 🚀',
-      { step: 'weight', draft, updatedAt: Date.now() }
-    );
-    await new Promise((resolve) => setTimeout(resolve, 5000));
-
     const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
     const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
     await sendButtons(
@@ -950,6 +944,11 @@ async function autoReplyTo(message) {
         await sendMenu('Your cart is empty.', {});
         return;
       }
+      await sendText(
+        '🚚 *Delivery Coverage*\nCurrently serving IT sectors from *Miyapur to Tellapur*\n✨ _Expanding to nearby areas very soon!_',
+        { step: 'more_cuts', draft, updatedAt: Date.now() }
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5000));
       if (hasSavedAddr) {
         draft.societyKey = user.societyKey;
         draft.societyName = user.societyName;
