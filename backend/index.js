@@ -642,12 +642,16 @@ async function autoReplyTo(message) {
 
   if (isWhatsAppAdmin(convId) && await handleAdminWhatsAppCommand(convId, message, rawText)) return;
 
-  const conv = await db.collection('whatsappConversations').findOne({ _id: convId });
-  if (conv?.handover) return;
-  const lastHuman = Math.max(conv?.lastEchoAt || 0, conv?.lastAdminReplyAt || 0);
-  if (lastHuman && Date.now() - lastHuman < HUMAN_ACTIVE_MS) return;
-
   const lower = rawText.toLowerCase();
+  const wantsRestart = /^(hi|hello|hey|menu|order|start|restart|reset|cancel|order_cancel)$/i.test(lower)
+    || lower.includes('would like to place an order')
+    || lower.includes('start ordering');
+
+  const conv = await db.collection('whatsappConversations').findOne({ _id: convId });
+  if (conv?.handover && !wantsRestart) return;
+  const lastHuman = Math.max(conv?.lastEchoAt || 0, conv?.lastAdminReplyAt || 0);
+  if (lastHuman && Date.now() - lastHuman < HUMAN_ACTIVE_MS && !wantsRestart) return;
+
   const uid = customerUid(convId);
   const user = (await db.collection('users').findOne({ _id: uid })) || {};
 
@@ -681,7 +685,7 @@ async function autoReplyTo(message) {
 
   const recordBot = (wamid, text, botState, extra = {}) => recordOutboundMessage({
     wamid, convId, text, via: 'auto_reply', previewPrefix: 'Bot: ',
-    extraConv: { lastAutoReplyAt: Date.now(), botState, ...extra },
+    extraConv: { lastAutoReplyAt: Date.now(), botState, ...(wantsRestart ? { handover: false } : {}), ...extra },
   }).catch((e) => console.error('Could not record bot reply:', e.message));
 
   const sendText = async (replyText, botState, extra = {}) => {
@@ -698,7 +702,7 @@ async function autoReplyTo(message) {
   };
 
   if (/^(stop|stop chat|end|bye|unsubscribe)$/i.test(lower)) {
-    await sendText("Chat stopped. Have a great day!", null, { handover: true });
+    await sendText("Chat stopped. Send *HI* or *MENU* anytime to order again.", null, { handover: true });
     return;
   }
 
@@ -709,9 +713,6 @@ async function autoReplyTo(message) {
 
   let state = conv?.botState;
   const expired = !state || !state.updatedAt || (Date.now() - state.updatedAt > BOT_SESSION_TTL_MS);
-  const wantsRestart = /^(hi|hello|hey|menu|order|start|restart|reset|cancel|order_cancel)$/i.test(lower)
-    || lower.includes('would like to place an order')
-    || lower.includes('start ordering');
 
   const sendMenu = async (prefix = '', keepDraft = {}) => {
     const products = await listActiveProducts();
