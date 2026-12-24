@@ -731,6 +731,22 @@ async function autoReplyTo(message) {
     await sendText(msg, { step: 'community', draft: nextDraft, updatedAt: Date.now() });
   };
 
+  const COMMON_COMMUNITY_NAMES = [
+    'APARNA SAROVAR ZENITH', 'MY HOME MANGALA', 'MY HOME TRIDASA', 'MY HOME VYOMA',
+    'PRESTIGE BEVERLY HILLS', 'HONER AQUANTIS', 'BOLLINENI BION', 'APARNA LUXOR PARK',
+    'LANSUM EDEN GARDENS', 'ASBL Lakeside',
+  ];
+  const sendCommonCommunities = async (nextDraft, prefix = '') => {
+    const all = await listAllSocieties();
+    const byLower = new Map(all.map((s) => [s.name.toLowerCase(), s]));
+    const common = COMMON_COMMUNITY_NAMES.map((n) => byLower.get(n.toLowerCase())).filter(Boolean);
+    const list = common.length ? common.slice(0, 10) : all.slice(0, 10);
+    nextDraft.societyChoices = list.map((m) => ({ key: m.key, name: m.name, area: m.area, district: m.district || '' }));
+    const rows = list.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || m.district || '' }));
+    const msg = prefix || 'Pick a common community below, or type your building name to search:';
+    await sendList(msg, 'Choose Community', rows, { step: 'community_pick', draft: nextDraft, updatedAt: Date.now() });
+  };
+
   const hasSavedAddr = Boolean(
     user.societyKey && user.societyName && user.flat
     && !/^(addr_other|soc:other)$/i.test(String(user.flat))
@@ -963,6 +979,26 @@ async function autoReplyTo(message) {
     const choices = draft.societyChoices || [];
     const idx = lower.startsWith('soc:') ? Number(lower.slice(4)) : (/^\d+$/.test(lower) ? Number(lower) - 1 : -1);
     const picked = (idx >= 0 && idx < choices.length) ? choices[idx] : null;
+    if (!picked && !interactiveId && rawText.trim().length >= 2) {
+      const matches = await searchSocieties(rawText, 9);
+      if (matches.length === 1 || (matches.length > 1 && matches[0].name.toLowerCase() === lower)) {
+        draft.societyKey = matches[0].key;
+        draft.societyName = matches[0].name;
+        draft.district = matches[0].district || '';
+        draft.address = '';
+        delete draft.societyChoices;
+        await sendText(`*${draft.societyName}*${draft.district ? ` (${draft.district})` : ''} — enter your *Tower & Flat* (e.g. B 402):`, { step: 'flat', draft, updatedAt: Date.now() });
+        return;
+      }
+      if (matches.length > 1) {
+        draft.societyChoices = matches.map((m) => ({ key: m.key, name: m.name, area: m.area, district: m.district || '' }));
+        const rows = matches.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || m.district || '' }));
+        await sendList("Select your building:", 'Choose Building', rows, { step: 'community_pick', draft, updatedAt: Date.now() });
+        return;
+      }
+      await sendText(`Couldn't find "${rawText.slice(0, 60)}" in our list. Please type another building / community name:`, { step: 'community', draft, updatedAt: Date.now() });
+      return;
+    }
     if (!picked) {
       const rows = choices.map((m, i) => ({ id: `soc:${i}`, title: m.name, description: m.area || '' }));
       await sendList("Please select your building:", 'Choose Building', rows, { ...state, updatedAt: Date.now() });
@@ -1007,6 +1043,10 @@ async function autoReplyTo(message) {
     const flatVal = rawText.slice(0, 80);
     if (!flatVal) {
       await sendText("Enter your *Tower & Flat* (e.g. Tower B 402):", { ...state, updatedAt: Date.now() });
+      return;
+    }
+    if (/^(no|nope|nah|none|n\/a|na|change|back|wrong|not this)$/i.test(flatVal.trim())) {
+      await sendCommonCommunities(draft, "No problem! Pick a common community below, or type your building name to search:");
       return;
     }
     draft.flat = flatVal;
