@@ -1062,7 +1062,7 @@ async function autoReplyTo(message) {
   }
 
   if (state.step === 'confirm') {
-    if (lower === 'order_addr') {
+    if (lower === 'order_addr' || lower === 'edit address') {
       await askCommunity(draft, "Let's update your delivery address.");
       return;
     }
