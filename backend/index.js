@@ -913,6 +913,7 @@ async function autoReplyTo(message) {
       const rows = [
         ...items.map((it, i) => ({ id: `rm:${i}`, title: `Remove ${it.productName}`, description: `${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}` })),
         { id: 'rm:all', title: 'Clear Entire Cart', description: 'Start fresh with a new cut' },
+        { id: 'rm:cancel', title: 'Cancel', description: 'Keep current cart unchanged' },
       ];
       await sendList('Select a cut to remove from your cart:', 'Remove Cut', rows, { step: 'cart_remove', draft, updatedAt: Date.now() });
       return;
@@ -949,6 +950,16 @@ async function autoReplyTo(message) {
 
   if (state.step === 'cart_remove') {
     const items = Array.isArray(draft.items) ? [...draft.items] : [];
+    if (lower === 'rm:cancel') {
+      const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
+      const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
+      await sendButtons(
+        `No changes made.\n\n🛒 *Your Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}`,
+        [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Proceed' }],
+        { step: 'more_cuts', draft, updatedAt: Date.now() }
+      );
+      return;
+    }
     if (lower === 'rm:all') {
       await sendMenu('Cart cleared.', {});
       return;
