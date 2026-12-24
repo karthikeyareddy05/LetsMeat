@@ -715,14 +715,18 @@ async function autoReplyTo(message) {
 
   const sendMenu = async (prefix = '', keepDraft = {}) => {
     const products = await listActiveProducts();
-    const rows = products.map((p) => ({ id: `cut:${p.id}`, title: p.name, description: `₹${p.price}/kg` }));
+    const hasCart = Boolean(keepDraft && Array.isArray(keepDraft.items) && keepDraft.items.length);
+    const rows = [
+      ...products.map((p) => ({ id: `cut:${p.id}`, title: p.name, description: `₹${p.price}/kg` })),
+      ...(hasCart ? [{ id: 'cut:cancel', title: 'Cancel', description: 'Keep current cart unchanged' }] : []),
+    ];
     const welcome = (process.env.WHATSAPP_WELCOME_TEXT || '').trim() || "Welcome to Let's Meat! 🥩";
     const savedAddr = [user.flat, user.societyName, user.district].filter(Boolean).join(', ');
     const greeting = user.name
       ? `Welcome back, *${user.name}*! 🥩${savedAddr ? `\n📍 *Address:* ${savedAddr}` : ''}`
       : welcome;
     const body = prefix ? `${prefix}\n\nTap *Choose Cut* below to select your cut.` : `${greeting}\n\nTap *Choose Cut* below to select your cut.`;
-    const nextDraft = keepDraft && Array.isArray(keepDraft.items) ? { items: keepDraft.items } : {};
+    const nextDraft = hasCart ? { items: keepDraft.items } : {};
     await sendList(body, 'Choose Cut', rows, { step: 'cut', draft: nextDraft, updatedAt: Date.now() });
   };
 
@@ -850,6 +854,17 @@ async function autoReplyTo(message) {
   };
 
   if (state.step === 'cut') {
+    if (lower === 'cut:cancel' && Array.isArray(draft.items) && draft.items.length) {
+      const items = draft.items;
+      const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
+      const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
+      await sendButtons(
+        `No changes made.\n\n🛒 *Your Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}`,
+        [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Proceed' }],
+        { step: 'more_cuts', draft, updatedAt: Date.now() }
+      );
+      return;
+    }
     const products = await listActiveProducts();
     const cutId = lower.startsWith('cut:') ? lower.slice(4) : '';
     const idx = /^\d+$/.test(lower) ? Number(lower) - 1 : -1;
@@ -859,7 +874,7 @@ async function autoReplyTo(message) {
         ? products[idx]
         : products.find((p) => p.name.toLowerCase() === lower || p.name.toLowerCase().includes(lower) || lower.includes(p.id.toLowerCase()));
     if (!picked) {
-      await sendMenu("Please select a cut from the list.");
+      await sendMenu("Please select a cut from the list.", draft);
       return;
     }
     draft.productId = picked.id;
