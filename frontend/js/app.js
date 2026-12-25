@@ -261,24 +261,17 @@
     <section class="dark" id="fresh"><div class="wrap two">
       <div class="photo"><img src="${esc(safeUrl(C.freshImage)||'assets/butcher.jpg')}" alt="" loading="lazy"><div class="cap"><span class="eyebrow" style="display:block;margin-bottom:6px">${esc(C.freshCaptionLabel)}</span>${esc(C.freshCaption)}</div></div>
       <div><p class="eyebrow">${esc(C.freshEyebrow)}</p><h2>${esc(C.freshTitle1)} <span class="it gold">${esc(C.freshTitleItalic)}</span> ${esc(C.freshTitle2)}</h2>
-        <p class="lead mt2">${esc(C.freshText)}</p></div>
+        <p class="lead mt2">${esc(C.freshText)}</p>
+        <div class="stats dark-stats"><div><b>${esc((!C.delStat1 || C.delStat1==='100+') ? '300+' : C.delStat1)}</b><span>${esc(C.delStat1l)}</span></div><div><b>${esc(C.delStat2 || '4,200+')}</b><span>${esc(C.delStat2l)}</span></div><div><b>${esc(C.delStat3)}</b><span>${esc(C.delStat3l)}</span></div></div></div>
     </div></section>
 
-    <section><div class="wrap">
-      <div class="deliver">
-        <div><p class="eyebrow m">${esc(C.delEyebrow)}</p><h2>${esc(C.delTitle1)} <span class="it maroon">${esc(C.delTitleItalic)}</span> ${esc(C.delTitle2)}</h2></div>
-        <div><p class="muted" style="font-size:18px">${esc(C.delText)}</p>
-          <div class="stats"><div><b>${esc((!C.delStat1 || C.delStat1==='100+') ? '300+' : C.delStat1)}</b><span>${esc(C.delStat1l)}</span></div><div><b>${esc(C.delStat2 || '4,200+')}</b><span>${esc(C.delStat2l)}</span></div><div><b>${esc(C.delStat3)}</b><span>${esc(C.delStat3l)}</span></div></div>
-          <p class="quote">${esc(C.delQuote)}</p></div>
-      </div></div></section>
-
-    <section class="dark"><div class="wrap">
+    <section class="dark" style="border-top:1px solid var(--line-dark)"><div class="wrap">
       <p class="eyebrow">${esc(C.tEyebrow)}</p><h2>${esc(C.tTitle1)}<br><span class="it gold">${esc(C.tTitleItalic)}</span> ${esc(C.tTitle2)}</h2>
       <div class="tests">${[1,2,3].map(i=>{const nm=String(C['t'+i+'n']||'');const init=esc(nm.trim().charAt(0).toUpperCase()||'L');return `<div class="test"><div class="test-top"><span class="q">“</span><span class="stars" aria-label="5 out of 5 stars">★★★★★</span></div><p>${esc(C['t'+i+'q'])}</p><div class="test-author"><span class="tav">${init}</span><div><b>${esc(nm)}</b><small>${esc(C['t'+i+'p'])}</small></div></div></div>`;}).join('')}</div></div></section>
 
     <section class="final" style="--final-img:url('${esc(safeUrl(C.finalImage)||'assets/curry.jpg')}')"><div class="wrap">
-      <p class="eyebrow">${esc(C.finalEyebrow)}</p><h2>${esc(C.finalTitle1)}<br><span class="it gold">${esc(C.finalTitle2)}</span></h2>
-      <p class="lead" style="margin:18px auto 0">${esc(C.finalText)}</p>
+      <p class="eyebrow">${esc(C.finalEyebrow)}</p><h2>${esc(C.finalTitle1)} <span class="it gold">${esc(C.finalTitle2)}</span></h2>
+      <p class="lead" style="margin:10px auto 0">${esc(C.finalText)}</p>
       <div class="hero-cta">${waBtn(C.heroCta2 || 'Order on WhatsApp', {cls:'btn btn-wa btn-lg', icon:18})}<a class="btn btn-ghost" href="#/community">${esc(C.finalCta2)}</a></div>
     </div></section>`, site, {announce:true, dark:true});
     if (profile && profile.societyKey){ $('#homeProgress').innerHTML = await progressCard(profile.societyKey) }

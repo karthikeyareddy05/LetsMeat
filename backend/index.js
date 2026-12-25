@@ -1270,6 +1270,27 @@ async function autoReplyTo(message) {
             `*Complete Payment to Confirm Order ${createdIds.join(', ')}*\n${itemSummary}\n*Amount:* ₹${totalAmt}\n\n*Pay here:* ${linkData.short_url}\n\nYour order will be confirmed automatically once payment succeeds.`,
             null
           );
+          const pendingIds = createdDocs.map((d) => d.id);
+          const toWa = message.from;
+          const shortList = createdIds.join(', ');
+          const payUrl = linkData.short_url;
+          setTimeout(async () => {
+            try {
+              if (!db || isBookingClosedIst()) return;
+              const rows = await db.collection('orders').find({ _id: { $in: pendingIds } }).toArray();
+              const stillPending = rows.filter((o) => o.status === 'pending_payment' && !o.paymentReminderSentAt);
+              if (!stillPending.length) return;
+              await db.collection('orders').updateMany(
+                { _id: { $in: stillPending.map((o) => o._id) } },
+                { $set: { paymentReminderSentAt: Date.now() } }
+              );
+              const reminder = `Still thinking it over? Your Sunday mutton is waiting!\n\nComplete your payment for Order *${shortList}* (*₹${totalAmt}*) before Saturday 9 PM cutoff:\n${payUrl}`;
+              const sent = await sendWhatsAppText(toWa, reminder);
+              await recordOutboundMessage({ wamid: sent?.messages?.[0]?.id, convId, text: reminder, via: 'payment_reminder' });
+            } catch (e) {
+              console.error('Payment 5-min reminder failed:', e.message);
+            }
+          }, 5 * 60_000);
           return;
         } catch (err) {
           console.error('Razorpay link creation failed:', err.message);
