@@ -763,6 +763,11 @@ async function autoReplyTo(message) {
       await sendText("Order cancelled. Reply *MENU* anytime to order.", null);
       return;
     }
+    await sendText(
+      '🚚 *Delivery Coverage*\nCurrently delivering across *IT corridors*\n✨ _Expanding to nearby areas very soon!_',
+      state || null
+    );
+    await new Promise((resolve) => setTimeout(resolve, 2000));
     if (!isRegistered) {
       if (!user.name) {
         await sendText("Welcome to *Let's Meat*! 🥩\n\nPlease enter your *Full Name* to get started:", { step: 'reg_name', draft: {}, updatedAt: Date.now() });
@@ -944,11 +949,6 @@ async function autoReplyTo(message) {
         await sendMenu('Your cart is empty.', {});
         return;
       }
-      await sendText(
-        '🚚 *Delivery Coverage*\nCurrently serving IT sectors from *Miyapur to Tellapur*\n✨ _Expanding to nearby areas very soon!_',
-        { step: 'more_cuts', draft, updatedAt: Date.now() }
-      );
-      await new Promise((resolve) => setTimeout(resolve, 5000));
       if (hasSavedAddr) {
         draft.societyKey = user.societyKey;
         draft.societyName = user.societyName;
