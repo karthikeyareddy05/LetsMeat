@@ -1605,8 +1605,14 @@ function createPgDb(pgPool) {
     }
     return true;
   };
-  const applyUpdate = (base, update) => {
+  const applyUpdate = (base, update, isInsert = false) => {
     const next = { ...base };
+    if (isInsert && update.$setOnInsert) {
+      for (const [k, v] of Object.entries(update.$setOnInsert)) {
+        if (k === '_id') continue;
+        setPath(next, k, v);
+      }
+    }
     if (update.$set) {
       for (const [k, v] of Object.entries(update.$set)) {
         if (k === '_id') continue;
@@ -1699,7 +1705,7 @@ function createPgDb(pgPool) {
               for (const [k, v] of Object.entries(filter)) {
                 if (k !== '_id' && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')) seed[k] = v;
               }
-              const next = applyUpdate(seed, update);
+              const next = applyUpdate(seed, update, true);
               delete next._id;
               await c.query('INSERT INTO lm_docs (col, id, data) VALUES ($1, $2, $3::jsonb) ON CONFLICT (col, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()', [col, id, JSON.stringify(next)]);
               upsertedCount = 1;
@@ -1758,11 +1764,13 @@ function createPgDb(pgPool) {
         async deleteOne(filter) {
           const doc = await this.findOne(filter);
           if (doc) await pgPool.query('DELETE FROM lm_docs WHERE col = $1 AND id = $2', [col, doc._id]);
+          return { acknowledged: true, deletedCount: doc ? 1 : 0 };
         },
         async deleteMany(filter = {}) {
           const docs = await this.find(filter).toArray();
-          if (!docs.length) return;
+          if (!docs.length) return { acknowledged: true, deletedCount: 0 };
           await pgPool.query('DELETE FROM lm_docs WHERE col = $1 AND id = ANY($2::text[])', [col, docs.map((d) => d._id)]);
+          return { acknowledged: true, deletedCount: docs.length };
         },
         async countDocuments(filter = {}) {
           const docs = await this.find(filter).toArray();
@@ -1947,7 +1955,7 @@ app.post('/api/auth/otp/verify', authLimiter, requireDb, asyncHandler(async (req
   );
   if (!otp) {
     const existing = await db.collection('otpCodes').findOne({ phone });
-    if (existing && existing.expiresAt > new Date(Date.now()) && existing.attempts >= OTP_MAX_ATTEMPTS) {
+    if (existing && new Date(existing.expiresAt).getTime() > Date.now() && existing.attempts >= OTP_MAX_ATTEMPTS) {
       return res.status(429).json({ error: 'Too many wrong attempts. Please resend.' });
     }
     return res.status(400).json({ error: 'Code expired. Please resend.' });
