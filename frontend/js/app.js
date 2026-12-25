@@ -3,7 +3,7 @@
   const CFG = window.LM_CONFIG;
   const $ = (s,el=document)=>el.querySelector(s);
   const $$ = (s,el=document)=>[...el.querySelectorAll(s)];
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const esc = s => String(s ?? '').replace(/\s*—\s*/g, ', ').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const safeUrl = u => { const s=String(u||'').trim(); return (/^(https?:\/\/|data:image\/[a-z0-9.+-]+;base64,|(\.?\/)?assets\/)/i.test(s)) ? s : ''; };
   const rs = n => '₹' + Math.round(Number(n)||0).toLocaleString('en-IN');
   const kg = n => { n=Number(n)||0; return n<1 ? (n*1000)+' g' : (Math.round(n*10)/10)+' kg' };
@@ -180,7 +180,7 @@
   function cutsGrid(prods, u){
     return `<div class="cuts">${prods.map(p=>`
       <div class="cut">${safeUrl(p.image)?`<div class="cut-img" style="background-image:url('${esc(safeUrl(p.image))}')"></div>`:''}<div class="tag"><span>${esc(C.cutsTag)}</span></div>
-        <h3>${esc(p.name)}</h3><div class="sub">${esc(p.tagline)}</div><p>${esc(p.desc)}</p>
+        <h3>${esc(p.name)}</h3><div class="sub">${esc(p.tagline)}</div><p>${esc(String(p.desc||'').replace(/\s*—\s*/g,', '))}</p>
         <div class="best"><b>Best for:</b> ${esc(p.bestFor)}</div>
         <div class="foot"><div class="price">${rs(p.price)}<small>PER KG</small></div></div></div>`).join('')}</div>`;
   }
