@@ -242,7 +242,7 @@
       <div class="hero-grid">
         <div class="hero-left">
           <h1>${esc(C.heroTitle1)}<br><span class="it gold">${esc(C.heroTitle2)}</span></h1>
-          <p class="lead">${esc(C.heroText)}</p>
+          <p class="lead">${esc(C.heroText).replace(/\s*(A weekly ritual)/i, '<br>$1')}</p>
           <div class="hero-cta">${waBtn(C.heroCta2 || 'Order on WhatsApp', {cls:'btn btn-wa btn-lg', icon:18})}<a class="btn btn-ghost" href="#/#cuts">See cuts &amp; prices</a></div>
           ${windowCard(site)}
         </div>
