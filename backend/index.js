@@ -721,10 +721,10 @@ async function autoReplyTo(message) {
       ...products.map((p) => ({ id: `cut:${p.id}`, title: p.name, description: `₹${p.price}/kg` })),
       ...(hasCart ? [{ id: 'cut:cancel', title: 'Cancel', description: 'Keep current cart unchanged' }] : []),
     ];
-    const welcome = (process.env.WHATSAPP_WELCOME_TEXT || '').trim() || "Welcome to Let's Meat! 🥩";
+    const welcome = (process.env.WHATSAPP_WELCOME_TEXT || '').trim() || "Welcome to Let's Meat!";
     const savedAddr = [user.flat, user.societyName, user.district].filter(Boolean).join(', ');
     const greeting = user.name
-      ? `Welcome back, *${user.name}*! 🥩${savedAddr ? `\n📍 *Address:* ${savedAddr}` : ''}`
+      ? `Welcome back, *${user.name}*!${savedAddr ? `\n*Address:* ${savedAddr}` : ''}`
       : welcome;
     const body = prefix ? `${prefix}\n\nTap *Choose Cut* below to select your cut.` : `${greeting}\n\nTap *Choose Cut* below to select your cut.`;
     const nextDraft = hasCart ? { items: keepDraft.items } : {};
@@ -760,7 +760,7 @@ async function autoReplyTo(message) {
 
   if (isBookingClosedIst()) {
     await sendText(
-      "⏰ *Order Bookings Closed*\nBookings and payments for this Sunday's delivery closed at *Saturday 9:00 PM*.\n\nWe reopen on *Friday* for next Sunday's orders!",
+      "*Order Bookings Closed*\nBookings and payments for this Sunday's delivery closed at *Saturday 9:00 PM*.\n\nWe reopen on *Friday* for next Sunday's orders!",
       null
     );
     return;
@@ -772,13 +772,13 @@ async function autoReplyTo(message) {
       return;
     }
     await sendText(
-      '🚚 *Delivery Coverage*\nCurrently delivering across *IT corridors*\n✨ _Expanding to nearby areas very soon!_',
+      '*Delivery Coverage*\nCurrently delivering across *IT corridors*\n_Expanding to nearby areas very soon!_',
       state || null
     );
     await new Promise((resolve) => setTimeout(resolve, 2000));
     if (!isRegistered) {
       if (!user.name) {
-        await sendText("Welcome to *Let's Meat*! 🥩\n\nPlease enter your *Full Name* to get started:", { step: 'reg_name', draft: {}, updatedAt: Date.now() });
+        await sendText("Welcome to *Let's Meat*!\n\nPlease enter your *Full Name* to get started:", { step: 'reg_name', draft: {}, updatedAt: Date.now() });
         return;
       }
       if (!user.phone) {
@@ -840,17 +840,17 @@ async function autoReplyTo(message) {
       ? nextDraft.items
       : [{ productId: nextDraft.productId, productName: nextDraft.productName, pricePerKg: nextDraft.pricePerKg, weightKg: nextDraft.weightKg }];
     const subtotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
-    const itemLines = items.map((it) => `🥩 *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
+    const itemLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
     const custName = user.name || nextDraft.name || prettyPhone(convId);
     const custPhone = user.phone || nextDraft.phone || prettyPhone(convId);
     const summary = [
       '*Please verify your order & delivery details:*',
       ...itemLines,
-      `💰 *Total:* ₹${subtotal}`,
-      `👤 *Customer:* ${custName} (${custPhone})`,
-      `🏢 *Building:* ${nextDraft.flat}, ${nextDraft.societyName}`,
-      `🗺️ *District:* ${nextDraft.district || 'Hyderabad'}`,
-      `🚚 *Delivery:* Sunday before 8 AM (${nextDraft.weekend})`,
+      `*Total:* ₹${subtotal}`,
+      `*Customer:* ${custName} (${custPhone})`,
+      `*Building:* ${nextDraft.flat}, ${nextDraft.societyName}`,
+      `*District:* ${nextDraft.district || 'Hyderabad'}`,
+      `*Delivery:* Sunday before 8 AM (${nextDraft.weekend})`,
     ].join('\n');
     await sendButtons(
       summary,
@@ -873,7 +873,7 @@ async function autoReplyTo(message) {
       const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
       const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
       await sendButtons(
-        `No changes made.\n\n🛒 *Your Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}`,
+        `No changes made.\n\n*Your Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}`,
         [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Proceed' }],
         { step: 'more_cuts', draft, updatedAt: Date.now() }
       );
@@ -925,7 +925,7 @@ async function autoReplyTo(message) {
     const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
     const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
     await sendButtons(
-      `🛒 *Your Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}\n\nWant to add/modify a cut, or proceed?`,
+      `*Your Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}\n\nWant to add/modify a cut, or proceed?`,
       [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Proceed' }],
       { step: 'more_cuts', draft, updatedAt: Date.now() }
     );
@@ -987,7 +987,7 @@ async function autoReplyTo(message) {
       const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
       const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
       await sendButtons(
-        `No changes made.\n\n🛒 *Your Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}`,
+        `No changes made.\n\n*Your Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}`,
         [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Proceed' }],
         { step: 'more_cuts', draft, updatedAt: Date.now() }
       );
@@ -1012,7 +1012,7 @@ async function autoReplyTo(message) {
       const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
       const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
       await sendButtons(
-        `Removed *${removed.productName}*.\n\n🛒 *Updated Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}`,
+        `Removed *${removed.productName}*.\n\n*Updated Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}`,
         [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Proceed' }],
         { step: 'more_cuts', draft, updatedAt: Date.now() }
       );
@@ -1175,7 +1175,7 @@ async function autoReplyTo(message) {
       const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
       const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
       await sendButtons(
-        `🛒 *Current Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}\n\nWhat would you like to change?`,
+        `*Current Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}\n\nWhat would you like to change?`,
         [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Back to Summary' }],
         { step: 'more_cuts', draft, updatedAt: Date.now() }
       );
@@ -1186,7 +1186,7 @@ async function autoReplyTo(message) {
       const cutoffMs = nextSat9pmIstMs();
       if (isBookingClosedIst() || (useRazorpay && cutoffMs - Date.now() < 15 * 60_000)) {
         await sendText(
-          "⏰ *Order Bookings Closed*\nBookings and payments for this Sunday's delivery closed at *Saturday 9:00 PM*.\n\nWe reopen on *Friday* for next Sunday's orders!",
+          "*Order Bookings Closed*\nBookings and payments for this Sunday's delivery closed at *Saturday 9:00 PM*.\n\nWe reopen on *Friday* for next Sunday's orders!",
           null
         );
         return;
@@ -1267,7 +1267,7 @@ async function autoReplyTo(message) {
             { $set: { 'payment.razorpayLinkId': linkData.id, 'payment.shortUrl': linkData.short_url } }
           );
           await sendText(
-            `💳 *Complete Payment to Confirm Order ${createdIds.join(', ')}*\n${itemSummary}\n💰 *Amount:* ₹${totalAmt}\n\n👉 *Pay here:* ${linkData.short_url}\n\nYour order will be confirmed automatically once payment succeeds.`,
+            `*Complete Payment to Confirm Order ${createdIds.join(', ')}*\n${itemSummary}\n*Amount:* ₹${totalAmt}\n\n*Pay here:* ${linkData.short_url}\n\nYour order will be confirmed automatically once payment succeeds.`,
             null
           );
           return;
@@ -1281,18 +1281,18 @@ async function autoReplyTo(message) {
         }
       }
 
-      await sendText(`Order *${createdIds.join(', ')}* confirmed! 🥩\n${itemSummary}\nTotal: *₹${totalAmt}* · Sunday before 8 AM (${draft.weekend})\n\nReply *MENU* to order again.`, null);
+      await sendText(`Order *${createdIds.join(', ')}* confirmed!\n${itemSummary}\nTotal: *₹${totalAmt}* · Sunday before 8 AM (${draft.weekend})\n\nReply *MENU* to order again.`, null);
       const fullAddr = [draft.flat, draft.societyName, draft.district].filter(Boolean).join(', ');
       const adminAlert = [
-        '🔔 *New Order Confirmed!*',
-        `🆔 *Order ID:* ${createdIds.join(', ')}`,
-        `💳 *Payment:* pending (whatsapp)`,
-        `👤 *Name:* ${name}`,
-        `📞 *Phone:* ${phone}`,
-        `📍 *Address:* ${fullAddr}`,
-        ...items.map((it) => `🥩 *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`),
-        `💰 *Total:* ₹${totalAmt}`,
-        `🚚 *Delivery:* Sunday before 8 AM (${draft.weekend})`,
+        '*New Order Confirmed!*',
+        `*Order ID:* ${createdIds.join(', ')}`,
+        `*Payment:* pending (whatsapp)`,
+        `*Name:* ${name}`,
+        `*Phone:* ${phone}`,
+        `*Address:* ${fullAddr}`,
+        ...items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`),
+        `*Total:* ₹${totalAmt}`,
+        `*Delivery:* Sunday before 8 AM (${draft.weekend})`,
       ].join('\n');
       for (const adm of whatsappAdminPhones) {
         sendWhatsAppText('91' + adm, adminAlert).catch((e) => console.error('Admin WhatsApp alert failed:', e.message));
@@ -1397,11 +1397,11 @@ async function confirmRazorpayPayment({ paymentLinkId, paymentId }) {
   if (/^[6-9]\d{9}$/.test(ph10) && whatsappAccessToken && whatsappPhoneNumberId) {
     const custWa = '91' + ph10;
     const custMsg = [
-      `✅ *Payment Received — Order ${shortIds.join(', ')} Confirmed!* 🥩`,
+      `*Payment Received — Order ${shortIds.join(', ')} Confirmed!*`,
       ...itemLines,
-      `💰 *Paid:* ₹${totalAmt}`,
-      ...(paymentId ? [`💳 *Payment ID:* ${paymentId}`] : []),
-      `🚚 *Delivery:* Sunday before 8 AM (${first.weekend || ''})`,
+      `*Paid:* ₹${totalAmt}`,
+      ...(paymentId ? [`*Payment ID:* ${paymentId}`] : []),
+      `*Delivery:* Sunday before 8 AM (${first.weekend || ''})`,
       `\nReply *MENU* to order again.`,
     ].join('\n');
     sendWhatsAppText(custWa, custMsg)
@@ -1412,15 +1412,15 @@ async function confirmRazorpayPayment({ paymentLinkId, paymentId }) {
   if (whatsappAccessToken && whatsappPhoneNumberId) {
     const fullAddr = [first.flat, first.societyName, first.district].filter(Boolean).join(', ');
     const adminAlert = [
-      '🔔 *New Paid Order Confirmed!*',
-      `🆔 *Order ID:* ${shortIds.join(', ')}`,
-      `💳 *Payment:* paid (razorpay${paymentId ? ` · ${paymentId}` : ''})`,
-      `👤 *Name:* ${first.name || 'Customer'}`,
-      `📞 *Phone:* ${first.phone || ''}`,
-      `📍 *Address:* ${fullAddr}`,
+      '*New Paid Order Confirmed!*',
+      `*Order ID:* ${shortIds.join(', ')}`,
+      `*Payment:* paid (razorpay${paymentId ? ` · ${paymentId}` : ''})`,
+      `*Name:* ${first.name || 'Customer'}`,
+      `*Phone:* ${first.phone || ''}`,
+      `*Address:* ${fullAddr}`,
       ...itemLines,
-      `💰 *Total:* ₹${totalAmt}`,
-      `🚚 *Delivery:* Sunday before 8 AM (${first.weekend || ''})`,
+      `*Total:* ₹${totalAmt}`,
+      `*Delivery:* Sunday before 8 AM (${first.weekend || ''})`,
     ].join('\n');
     for (const adm of whatsappAdminPhones) {
       sendWhatsAppText('91' + adm, adminAlert).catch((e) => console.error('Admin WhatsApp alert failed:', e.message));
@@ -2494,21 +2494,21 @@ app.put('/api/db/:collection/:id', asyncHandler(async (req, res) => {
         const STATUS_LABELS = {
           pending_payment: 'Pending Payment',
           paid: 'Paid',
-          confirmed: 'Confirmed ✅',
-          out_for_delivery: 'Out for Delivery 🚚',
-          delivered: 'Delivered ✅',
-          cancelled: 'Cancelled ❌',
+          confirmed: 'Confirmed',
+          out_for_delivery: 'Out for Delivery',
+          delivered: 'Delivered',
+          cancelled: 'Cancelled',
         };
         const nextStatus = data.status || prevOrder.status || 'confirmed';
         const nextPay = data.payment?.status || prevOrder.payment?.status || (nextStatus === 'pending_payment' ? 'pending' : 'paid');
         const payId = data.payment?.paymentId || prevOrder.payment?.paymentId || '';
         const shortId = req.params.id.slice(-6).toUpperCase();
         const msg = [
-          `📦 *Order #${shortId} Update*`,
-          `🥩 *Cut:* ${prevOrder.productName || 'Order'} (${prevOrder.weightKg || ''} kg)`,
-          `📋 *Status:* ${STATUS_LABELS[nextStatus] || nextStatus}`,
-          `💳 *Payment:* ${nextPay}${payId ? ` (${payId})` : ''}`,
-          `🚚 *Delivery:* Sunday before 8 AM (${prevOrder.weekend || ''})`,
+          `*Order #${shortId} Update*`,
+          `*Cut:* ${prevOrder.productName || 'Order'} (${prevOrder.weightKg || ''} kg)`,
+          `*Status:* ${STATUS_LABELS[nextStatus] || nextStatus}`,
+          `*Payment:* ${nextPay}${payId ? ` (${payId})` : ''}`,
+          `*Delivery:* Sunday before 8 AM (${prevOrder.weekend || ''})`,
         ].join('\n');
         sendWhatsAppText(toWa, msg)
           .then((sent) => recordOutboundMessage({ wamid: sent?.messages?.[0]?.id, convId: toWa, text: msg, via: 'status_update' }))

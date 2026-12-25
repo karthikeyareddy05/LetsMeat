@@ -72,7 +72,7 @@
     return `<header class="nav ${onDark?'on-dark':''}"><div class="wrap">
       <a class="brand" href="#/"><img class="logo" src="assets/logo.png" alt="${esc(CFG.brand)}"></a>
       <nav class="nav-links" id="navlinks">
-        <a href="#/">Home</a><a href="#/#how">How it works</a><a href="#/#cuts">Cuts</a><a href="#/#fresh">Freshness</a><a href="#/communities">Communities</a>
+        <a href="#/">Home</a><a href="#/#cuts">Cuts</a><a href="#/#fresh">Freshness</a><a href="#/communities">Communities</a>
       </nav>
       <div class="nav-right">
         ${admin ? `<a class="chip" href="#/admin"><span class="av">A</span>Admin</a>` : ''}

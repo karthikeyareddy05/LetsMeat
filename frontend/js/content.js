@@ -15,7 +15,7 @@ window.LM_CONTENT_SCHEMA = [
       ["heroEyebrow", "Small label above title", "text", "Hyderabad's Sunday mutton ritual"],
       ["heroTitle1", "Title line 1", "text", "From the farm."],
       ["heroTitle2", "Title line 2 (gold italic)", "text", "Not the freezer."],
-      ["heroText", "Paragraph", "textarea", "Pre-ordered. Fresh-cut Sunday morning. Delivered to your gated community within hours-never frozen, never stockpiled. A weekly ritual, engineered for Hyderabad."],
+      ["heroText", "Paragraph", "textarea", "Fresh-cut every Sunday morning. Delivered within. A weekly ritual, engineered for Hyderabad."],
       ["heroCta1", "Main button", "text", "Reserve Sunday Order →"],
       ["heroCta2", "WhatsApp button", "text", "Order on WhatsApp"],
       ["heroMetaLeft", "Bottom-left strip", "text", "Pre-order · Order on WhatsApp · Route-optimised"],
