@@ -116,6 +116,9 @@
       async incr(c,id,field,n){ await api('/db/'+encodeURIComponent(c)+'/'+encodeURIComponent(id)+'/incr',{method:'POST',body:JSON.stringify({field,amount:n})}) },
       async signInGoogle(){ throw new Error('Google sign-in is not configured with MongoDB yet.') },
       async signInAdmin(email,pw){ currentUser=await api('/auth/admin/login',{method:'POST',body:JSON.stringify({email,password:pw})}); emit(); return currentUser },
+      async signInProcurement(email,pw){ currentUser=await api('/auth/procurement/login',{method:'POST',body:JSON.stringify({email,password:pw})}); emit(); return currentUser },
+      async getProcurementAccount(){ return api('/auth/admin/procurement') },
+      async setProcurementAccount(email,pw){ return api('/auth/admin/procurement',{method:'POST',body:JSON.stringify({email,password:pw})}) },
       async changeAdminPassword(oldPw,newPw){ await api('/auth/admin/password',{method:'POST',body:JSON.stringify({oldPassword:oldPw,newPassword:newPw})}) },
       async sendOtp(phone){ return api('/auth/otp/send',{method:'POST',body:JSON.stringify({phone})}) },
       async verifyOtp(phone,code){ currentUser=await api('/auth/otp/verify',{method:'POST',body:JSON.stringify({phone,code})}); emit(); return currentUser },
@@ -134,6 +137,7 @@
   window.Store = Object.assign(backend, {
     uid,
     isAdmin(){ return !!currentUser && (currentUser.role==='admin' || (currentUser.email === CFG.adminEmail.toLowerCase() && currentUser.provider==='password')) },
+    isProcurement(){ return !!currentUser && currentUser.role==='procurement' },
     onAuth(f){ listeners.push(f) }
   });
 })();

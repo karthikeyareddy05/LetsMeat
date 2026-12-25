@@ -584,6 +584,7 @@
     try{
       [C, SITE] = await Promise.all([LM.content(), LM.settings().then(x=>x.site)]);
       if (parts[0]==='admin') { LM.clearBootCache && LM.clearBootCache(); await window.LM_Admin.render(parts[1]||'dashboard', q); }
+      else if (parts[0]==='procurement') { LM.clearBootCache && LM.clearBootCache(); await window.LM_Admin.renderProcurement(q); }
       else if (parts[0]==='order' || parts[0]==='login' || parts[0]==='account') await pageOrderOnWhatsApp(q);
       else if (parts[0]==='communities') await pageCommunities();
       else if (parts[0]==='community') await pageCommunity();

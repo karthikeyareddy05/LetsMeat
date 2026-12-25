@@ -8,8 +8,8 @@
   // Per-order dropdown and filter also offer 'pending_payment'. STATUSES stays unchanged because the bulk-update list uses STATUSES.slice(1,4).
   const ORDER_STATUSES = ['pending_payment', ...STATUSES];
   const TABS = [
-    ['dashboard','◎','Dashboard'],['whatsapp','☎','WhatsApp inbox'],['content','✦','Website content'],['orders','▤','Orders'],['community','◉','Community buying'],['products','◆','Cuts & prices'],
-    ['societies','▦','Societies'],['requests','✉','Community requests'],['customers','☺','Customers'],['blog','✎','Blog'],['settings','⚙','Site settings'],['security','🔒','Password']
+    ['dashboard','◎','Dashboard'],['whatsapp','☎','WhatsApp inbox'],['content','✦','Website content'],['orders','▤','Orders'],['payments','₹','Payments'],['community','◉','Community buying'],['products','◆','Cuts & prices'],
+    ['societies','▦','Societies'],['customers','☺','Customers'],['settings','⚙','Site settings'],['security','🔒','Password']
   ];
   const ago = t => new Date(t).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
   const csv = (rows, name) => {
@@ -50,10 +50,11 @@
     const liveOrders = orders.filter(o=>o.status!=='cancelled');
     const wo = liveOrders.filter(o=>o.weekend===wk);
     const kgT = wo.reduce((s,o)=>s+Number(o.weightKg),0), unpaid = wo.filter(o=>o.status==='pending_payment'), rev = wo.filter(o=>o.status!=='pending_payment').reduce((s,o)=>s+Number(o.total)+Number(o.walletUsed||0),0);
+    const totalMuttonKg = liveOrders.reduce((s,o)=>s+Number(o.weightKg),0);
+    const totalRev = liveOrders.filter(o=>o.status!=='pending_payment').reduce((s,o)=>s+Number(o.total)+Number(o.walletUsed||0),0);
     const orderCountByUid = {};
     liveOrders.forEach(o=>{ if(o.uid) orderCountByUid[o.uid]=(orderCountByUid[o.uid]||0)+1; });
-    const oldUsers = users.filter(u=>(orderCountByUid[u.id]||0)>1).length;
-    const newUsers = users.length - oldUsers;
+    const newUsers = users.filter(u=>(orderCountByUid[u.id]||0)<=1).length;
     const bySoc = {}; wo.forEach(o=>{ const b=bySoc[o.societyKey]=bySoc[o.societyKey]||{name:o.societyName,kg:0,n:0}; b.kg+=Number(o.weightKg); b.n++ });
     const byCut = {}; wo.forEach(o=>{ const c=byCut[o.productName]=byCut[o.productName]||{kg:0,n:0}; c.kg+=Number(o.weightKg); c.n++; });
     const rows = Object.entries(bySoc).map(([k,v])=>({k,...v,t:LM.targetFor(socs.byKey[k]||{},community)})).sort((a,b)=>b.kg-a.kg);
@@ -62,9 +63,11 @@
         <div class="kpi"><span>Orders this weekend</span><b>${wo.length}</b>${unpaid.length?`<small class="muted">${unpaid.length} awaiting payment</small>`:''}</div>
         <div class="kpi"><span>Total orders</span><b>${liveOrders.length}</b></div>
         <div class="kpi"><span>Mutton to procure</span><b>${kg(kgT)}</b></div>
+        <div class="kpi"><span>Total mutton sale</span><b>${kg(totalMuttonKg)}</b></div>
         <div class="kpi"><span>Revenue (gross)</span><b>${rs(rev)}</b></div>
+        <div class="kpi"><span>Total revenue</span><b>${rs(totalRev)}</b></div>
+        <div class="kpi"><span>Total users</span><b>${users.length}</b></div>
         <div class="kpi"><span>New users</span><b>${newUsers}</b><small class="muted">First-time / ≤1 order</small></div>
-        <div class="kpi"><span>Old users</span><b>${oldUsers}</b><small class="muted">Returning (2+ orders)</small></div>
       </div>
       <div class="panel"><h3>Procurement sheet — by cut</h3>${Object.keys(byCut).length?`<table class="tbl"><tr><th>Cut</th><th>Orders</th><th>Total weight</th></tr>${Object.entries(byCut).map(([n,c])=>`<tr><td>${esc(n)}</td><td>${c.n}</td><td>${kg(c.kg)}</td></tr>`).join('')}</table>`:'<p class="muted">No orders yet for this Sunday.</p>'}</div>
       <div class="panel"><h3>Community targets this weekend</h3>${rows.length?`<table class="tbl"><tr><th>Community</th><th>Orders</th><th>Kg / target</th><th>Progress</th></tr>
@@ -191,7 +194,8 @@
 
   /* ---------- Orders ---------- */
   async function orders(q){
-    const {site}=await LM.settings(); const all=(await Store.list('orders')).sort((a,b)=>b.createdAt-a.createdAt);
+    const {site}=await LM.settings(); const isDone = s => s==='delivered' || s==='cancelled';
+    const all=(await Store.list('orders')).sort((a,b)=>(isDone(a.status)-isDone(b.status))||((b.createdAt||0)-(a.createdAt||0)));
     const weeks=[...new Set(all.map(o=>o.weekend))].sort().reverse(); const cur=LM.weekendKey(site); if(!weeks.includes(cur)) weeks.unshift(cur);
     const wk=q.get('w')||cur, st=q.get('s')||'', term=(q.get('q')||'').toLowerCase();
     const list=all.filter(o=>(wk==='all'||o.weekend===wk)&&(!st||o.status===st)&&(!term||[o.name,o.phone,o.societyName,o.flat,o.email,o.id].join(' ').toLowerCase().includes(term)));
@@ -200,8 +204,14 @@
       $('#fw').onchange=upd; $('#fs').onchange=upd; $('#fq').onkeydown=e=>{ if(e.key==='Enter') upd() };
       $('#exp').onclick=()=>csv([['Order','Sunday','Name','Phone','Email','Community','Flat','District','Cut','Kg','Price/kg','Subtotal','Amount','Status','Placed','Source','Payment status','Notes']]
         .concat(list.map(o=>[o.id,o.weekend,o.name,o.phone,o.email,o.societyName,o.flat,o.district||'',o.productName,o.weightKg,o.pricePerKg,o.subtotal,o.total,o.status,new Date(o.createdAt).toISOString(),o.source||'website',payStatus(o),o.notes||''])), `orders-${wk}.csv`);
-      $$('[data-st]').forEach(s=>s.onchange=async()=>{ await Store.set('orders',s.dataset.st,{status:s.value}); toast('Status updated') });
-      $$('[data-pay]').forEach(s=>s.onchange=async()=>{ const o=all.find(x=>x.id===s.dataset.pay); await Store.set('orders',o.id,{payment:{...(o.payment||{}),status:s.value}}); o.payment={...(o.payment||{}),status:s.value}; toast('Payment status updated') });
+      $$('[data-st]').forEach(s=>s.onchange=async()=>{ await Store.set('orders',s.dataset.st,{status:s.value}); toast('Status updated'); window.LM_route() });
+      $$('[data-pay]').forEach(s=>s.onchange=async()=>{
+        const o=all.find(x=>x.id===s.dataset.pay);
+        const nextStatus = (s.value==='paid' && o.status==='pending_payment') ? 'confirmed' : o.status;
+        await Store.set('orders',o.id,{status:nextStatus, payment:{...(o.payment||{}),status:s.value}});
+        toast(s.value==='paid' ? 'Marked paid & sent to procurement' : 'Payment status updated');
+        window.LM_route();
+      });
       $('#addord').onclick=()=>addOrderModal();
       $('#pack').onclick=()=>packingReport(list, wk);
       $('#bulk').onclick=async()=>{ const v=$('#bulkst').value; for(const o of list) if(o.status!=='cancelled' && o.status!=='pending_payment') await Store.set('orders',o.id,{status:v}); toast(`${list.length} orders → ${v}`); window.LM_route() };
@@ -221,7 +231,7 @@
           <td>${esc(o.societyName)}<br><small class="muted">${esc([o.flat, o.district].filter(Boolean).join(', '))}</small></td>
           <td>${esc(o.productName)} · ${kg(o.weightKg)}<br><small class="muted">Sunday before 8 AM</small></td>
           <td>${rs(o.total)}</td>
-          <td><select class="inp" data-pay="${esc(o.id)}" style="padding:6px 10px">${PAY_STATUSES.map(s=>`<option ${s===payStatus(o)?'selected':''}>${s}</option>`).join('')}</select></td>
+          <td><span class="badge" style="font-weight:600;${payStatus(o)==='paid'?'background:#E6F6EC;color:#146C2E':'background:#FDECEC;color:#B3261E'}">${payStatus(o)==='paid'?'Paid':'Not Paid'}</span></td>
           <td><select class="inp" data-st="${esc(o.id)}" style="padding:6px 10px">${ORDER_STATUSES.map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No orders.</td></tr>'}</table></div>`;
   }
 
@@ -461,17 +471,119 @@
   }
 
   async function security(){
-    setTimeout(()=>{ $('#pwf').onsubmit=async e=>{ e.preventDefault(); const f=new FormData(e.target);
-      if(f.get('n1')!==f.get('n2')) return toast('New passwords do not match'); if(f.get('n1').length<10) return toast('Use at least 10 characters');
-      try{ await Store.changeAdminPassword(f.get('old'),f.get('n1')); toast('Password changed'); e.target.reset() }catch(err){ toast(err.message) } } });
-    return `<h2>Admin password</h2><p class="sub">Signed in as <b>${esc(Store.user?.email || CFG.adminEmail)}</b>.</p>
-      <form class="panel" id="pwf" style="max-width:520px"><div class="fg"><label class="l">Current password</label><input class="inp" name="old" type="password" required></div>
-      <div class="fg"><label class="l">New password</label><input class="inp" name="n1" type="password" required minlength="10"></div>
-      <div class="fg"><label class="l">Repeat new password</label><input class="inp" name="n2" type="password" required></div><button class="btn btn-dark">Change password</button></form>`;
+    const procInfo = await Store.getProcurementAccount().catch(()=>({}));
+    setTimeout(()=>{
+      $('#pwf').onsubmit=async e=>{ e.preventDefault(); const f=new FormData(e.target);
+        if(f.get('n1')!==f.get('n2')) return toast('New passwords do not match'); if(f.get('n1').length<10) return toast('Use at least 10 characters');
+        try{ await Store.changeAdminPassword(f.get('old'),f.get('n1')); toast('Password changed'); e.target.reset() }catch(err){ toast(err.message) } };
+      $('#procf').onsubmit=async e=>{ e.preventDefault(); const f=new FormData(e.target);
+        try{ await Store.setProcurementAccount(f.get('email'),f.get('pw')); toast('Procurement login saved'); window.LM_route() }catch(err){ toast(err.message) } };
+    });
+    return `<h2>Admin & team passwords</h2><p class="sub">Signed in as <b>${esc(Store.user?.email || CFG.adminEmail)}</b>.</p>
+      <div class="grid2" style="align-items:start">
+        <form class="panel" id="pwf"><h3>Admin password</h3><div class="fg"><label class="l">Current password</label><input class="inp" name="old" type="password" required></div>
+        <div class="fg"><label class="l">New password</label><input class="inp" name="n1" type="password" required minlength="10"></div>
+        <div class="fg"><label class="l">Repeat new password</label><input class="inp" name="n2" type="password" required></div><button class="btn btn-dark">Change password</button></form>
+        <form class="panel" id="procf"><h3>Procurement team login</h3><p class="small muted mt0">Portal URL: <a href="#/procurement" target="_blank">#/procurement ↗</a>${procInfo?.configured?` · Current: <b>${esc(procInfo.email)}</b>`:' · Not configured yet'}</p>
+        <div class="fg"><label class="l">Procurement email</label><input class="inp" name="email" type="email" required value="${esc(procInfo?.email||'')}" placeholder="procurement@letsmeat.club"></div>
+        <div class="fg"><label class="l">Password (min 6 chars)</label><input class="inp" name="pw" type="password" required minlength="6"></div><button class="btn btn-dark">Save procurement login</button></form>
+      </div>`;
   }
 
-  const VIEWS={dashboard,whatsapp,content,orders,community,products,societies,requests,customers,blog,settings,security};
-  window.LM_Admin = { async render(tab,q){
+  /* ---------- Payments ---------- */
+  async function payments(q){
+    const all = (await Store.list('orders')).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+    const st = q.get('st')||'all', term = (q.get('q')||'').toLowerCase();
+    const list = all.filter(o=>{
+      const ps = payStatus(o);
+      return (st==='all' || ps===st) && (!term || [o.name,o.phone,o.societyName,o.id,o.payment?.paymentId,o.payment?.razorpayLinkId].join(' ').toLowerCase().includes(term));
+    });
+    const paidSum = all.filter(o=>payStatus(o)==='paid' && o.status!=='cancelled').reduce((s,o)=>s+Number(o.total||0),0);
+    const pendSum = all.filter(o=>payStatus(o)==='pending' && o.status!=='cancelled').reduce((s,o)=>s+Number(o.total||0),0);
+    const codSum = all.filter(o=>payStatus(o)==='cod' && o.status!=='cancelled').reduce((s,o)=>s+Number(o.total||0),0);
+    setTimeout(()=>{
+      $('#pst').onchange=e=>location.hash='#/admin/payments?'+new URLSearchParams({st:e.target.value,q:term});
+      $('#pq').onkeydown=e=>{if(e.key==='Enter') location.hash='#/admin/payments?'+new URLSearchParams({st,q:e.target.value})};
+    });
+    return `<h2>Payments</h2><p class="sub">${all.length} orders · all user payments recorded via Razorpay, WhatsApp, and COD.</p>
+      <div class="kpis">
+        <div class="kpi"><span>Paid total</span><b>${rs(paidSum)}</b></div>
+        <div class="kpi"><span>Pending payment</span><b>${rs(pendSum)}</b></div>
+        <div class="kpi"><span>Cash on delivery</span><b>${rs(codSum)}</b></div>
+      </div>
+      <div class="panel"><div class="toolbar"><select class="inp" id="pst" style="width:auto"><option value="all" ${st==='all'?'selected':''}>All statuses</option><option value="paid" ${st==='paid'?'selected':''}>Paid</option><option value="pending" ${st==='pending'?'selected':''}>Pending</option><option value="cod" ${st==='cod'?'selected':''}>COD</option></select>
+        <input class="inp" id="pq" placeholder="Search customer, phone, payment ID (Enter)" value="${esc(term)}" style="max-width:300px"></div>
+        <div style="overflow:auto"><table class="tbl"><tr><th>Date</th><th>Order</th><th>Customer</th><th>Cut</th><th>Amount</th><th>Method</th><th>Status</th><th>Payment ID</th></tr>
+        ${list.map(o=>{
+          const ps = payStatus(o);
+          const pid = o.payment?.paymentId || o.payment?.razorpayLinkId || '—';
+          return `<tr><td><small>${ago(o.createdAt||Date.now())}</small></td><td><b>#${esc(o.id.slice(-6).toUpperCase())}</b></td><td>${esc(o.name)}<br><small class="muted">${esc(o.phone)}</small></td><td>${esc(o.productName)} × ${kg(o.weightKg)}</td><td><b>${rs(o.total)}</b></td><td><span class="badge">${esc(o.payment?.method||o.source||'—')}</span></td><td><span class="badge" style="${ps==='paid'?'background:#E6F6EC;color:#146C2E':'background:#FDECEC;color:#B3261E'}">${esc(ps==='paid'?'paid':'not paid ('+ps+')')}</span></td><td><small>${esc(pid)}</small></td></tr>`;
+        }).join('') || '<tr><td colspan="8" class="muted">No payments match.</td></tr>'}</table></div></div>`;
+  }
+
+  /* ---------- Procurement Portal (#/procurement) ---------- */
+  const PROC_STATUSES = ['out_for_delivery', 'delivered', 'cancelled'];
+  async function renderProcurement(q){
+    if(!Store.isProcurement() && !Store.isAdmin()){
+      document.body.classList.add('is-admin');
+      app().innerHTML = `<div class="center-card"><div class="modal">
+        <div class="brand" style="margin-bottom:22px"><img class="logo" src="assets/logo.png" alt="${esc(CFG.brand)}"><span><b>${esc(CFG.brand)} Procurement</b><small>Team access</small></span></div>
+        <form id="pl"><div class="fg"><label class="l">Procurement email</label><input class="inp" name="email" type="email" required placeholder="procurement@letsmeat.club"></div>
+        <div class="fg"><label class="l">Password</label><input class="inp" name="pw" type="password" required></div>
+        <p class="err hide" id="perr"></p><button class="btn btn-dark btn-block">Sign in</button></form>
+        <p class="small muted mt2"><a href="#/">← Back to site</a></p></div></div>`;
+      $('#pl').onsubmit = async e=>{
+        e.preventDefault(); const f=new FormData(e.target);
+        try{ await Store.signInProcurement(f.get('email'), f.get('pw')); window.LM_route() }
+        catch(err){ const x=$('#perr'); x.textContent=err.message; x.classList.remove('hide') }
+      };
+      return;
+    }
+    document.body.classList.add('is-admin');
+    const {site} = await LM.settings(); const defWk = LM.weekendKey(site);
+    const isDone = s => s==='delivered' || s==='cancelled';
+    const all = (await Store.list('orders')).filter(o=>o.status!=='pending_payment').sort((a,b)=>(isDone(a.status)-isDone(b.status))||((b.createdAt||0)-(a.createdAt||0)));
+    const wks = [...new Set([defWk, ...all.map(o=>o.weekend).filter(Boolean)])].sort().reverse();
+    const wk = q.get('wk') || defWk, st = q.get('st') || 'all';
+    const list = all.filter(o=>(wk==='all'||o.weekend===wk) && (st==='all'||o.status===st));
+    const live = list.filter(o=>o.status!=='cancelled');
+    const byCut = {}; live.forEach(o=>{ const c=byCut[o.productName]=byCut[o.productName]||{kg:0,n:0}; c.kg+=Number(o.weightKg); c.n++; });
+    const pendCnt = list.filter(o=>o.status==='confirmed'||o.status==='paid').length;
+    const outCnt = list.filter(o=>o.status==='out_for_delivery').length;
+    const delivCnt = list.filter(o=>o.status==='delivered').length;
+    const totalDoneCnt = all.filter(o=>o.status==='delivered').length;
+    app().innerHTML = `<div class="wrap" style="padding:28px 24px 64px">
+      <div class="flex" style="justify-content:space-between;align-items:center;margin-bottom:18px">
+        <div class="brand"><img class="logo" src="assets/logo.png" alt="${esc(CFG.brand)}" style="height:40px"><span><b>Procurement Portal</b><small>${esc(Store.user?.email||'')}</small></span></div>
+        <div class="flex"><button class="btn btn-line btn-sm" id="pcsv">Packing CSV</button><button class="btn btn-dark btn-sm" id="pout">Sign out</button></div>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><span>Orders pending</span><b>${pendCnt}</b></div>
+        <div class="kpi"><span>Out for delivery</span><b>${outCnt}</b></div>
+        <div class="kpi"><span>Orders delivered</span><b>${delivCnt}</b></div>
+        <div class="kpi"><span>Total orders done</span><b>${totalDoneCnt}</b><small class="muted">All-time delivered</small></div>
+      </div>
+      <div class="panel"><h3>Procurement sheet — by cut</h3>${Object.keys(byCut).length?`<table class="tbl"><tr><th>Cut</th><th>Orders</th><th>Total weight</th></tr>${Object.entries(byCut).map(([n,c])=>`<tr><td>${esc(n)}</td><td>${c.n}</td><td>${kg(c.kg)}</td></tr>`).join('')}</table>`:'<p class="muted">No confirmed orders yet.</p>'}</div>
+      <div class="panel"><div class="toolbar">
+        <select class="inp" id="pwk" style="width:auto"><option value="all">All Sundays</option>${wks.map(w=>`<option value="${w}" ${w===wk?'selected':''}>${LM.fmtSunday(w)}</option>`).join('')}</select>
+        <select class="inp" id="pst" style="width:auto"><option value="all">All statuses</option>${['confirmed','paid',...PROC_STATUSES].map(s=>`<option value="${s}" ${s===st?'selected':''}>${s}</option>`).join('')}</select>
+      </div>
+      <div style="overflow:auto"><table class="tbl"><tr><th>Order</th><th>Customer</th><th>Community / Flat</th><th>Cut</th><th>Weight</th><th>Payment</th><th>Status</th></tr>
+      ${list.map(o=>{const ps=payStatus(o); return `<tr><td><b>#${esc(o.id.slice(-6).toUpperCase())}</b><br><small class="muted">${LM.fmtSunday(o.weekend)}</small></td>
+        <td><b>${esc(o.name)}</b><br><small>${esc(o.phone)}</small></td><td>${esc(o.societyName)}<br><small class="muted">Flat ${esc(o.flat)}</small></td>
+        <td>${esc(o.productName)}</td><td><b>${kg(o.weightKg)}</b></td>
+        <td><span class="badge" style="${ps==='paid'?'background:#E6F6EC;color:#146C2E':'background:#FDECEC;color:#B3261E'}">${esc(ps==='paid'?'paid':'not paid ('+ps+')')}</span></td>
+        <td><select class="inp" style="padding:6px 10px;width:auto" data-pst="${o.id}">${!PROC_STATUSES.includes(o.status)?`<option value="${esc(o.status)}" selected>${esc(o.status)}</option>`:''}${PROC_STATUSES.map(s=>`<option value="${s}" ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></td></tr>`;}).join('') || '<tr><td colspan="7" class="muted">No confirmed orders match.</td></tr>'}</table></div></div>
+    </div>`;
+    $('#pout').onclick = async()=>{ await Store.signOut(); location.hash='#/procurement' };
+    $('#pcsv').onclick = ()=>packingReport(list, wk);
+    $('#pwk').onchange = e=>location.hash='#/procurement?'+new URLSearchParams({wk:e.target.value,st});
+    $('#pst').onchange = e=>location.hash='#/procurement?'+new URLSearchParams({wk,st:e.target.value});
+    $$('[data-pst]').forEach(s=>s.onchange=async()=>{ await Store.set('orders', s.dataset.pst, {status:s.value}); toast('Status updated to '+s.value); window.LM_route() });
+  }
+
+  const VIEWS={dashboard,whatsapp,content,orders,payments,community,products,societies,customers,settings,security};
+  window.LM_Admin = { renderProcurement, async render(tab,q){
     if(!Store.isAdmin()) return login();
     const v=VIEWS[tab]||dashboard; layout(tab,'<p class="muted">Loading…</p>');
     try{ $('#amain').innerHTML = await v(q) }catch(e){ console.error(e); $('#amain').innerHTML=`<h2>Error</h2><p class="muted">${esc(e.message)}</p>` }

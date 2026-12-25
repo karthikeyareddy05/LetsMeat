@@ -758,6 +758,14 @@ async function autoReplyTo(message) {
   );
   const isRegistered = Boolean(user.name && user.phone && hasSavedAddr);
 
+  if (isBookingClosedIst()) {
+    await sendText(
+      "⏰ *Order Bookings Closed*\nBookings and payments for this Sunday's delivery closed at *Saturday 9:00 PM*.\n\nWe reopen on *Friday* for next Sunday's orders!",
+      null
+    );
+    return;
+  }
+
   if (expired || wantsRestart) {
     if (lower === 'cancel' || lower === 'order_cancel') {
       await sendText("Order cancelled. Reply *MENU* anytime to order.", null);
@@ -1174,6 +1182,15 @@ async function autoReplyTo(message) {
       return;
     }
     if (lower === 'order_confirm' || /^(yes|y|confirm|confirm order|ok|sure)$/i.test(lower)) {
+      const useRazorpay = Boolean(razorpayKeyId && razorpayKeySecret);
+      const cutoffMs = nextSat9pmIstMs();
+      if (isBookingClosedIst() || (useRazorpay && cutoffMs - Date.now() < 15 * 60_000)) {
+        await sendText(
+          "⏰ *Order Bookings Closed*\nBookings and payments for this Sunday's delivery closed at *Saturday 9:00 PM*.\n\nWe reopen on *Friday* for next Sunday's orders!",
+          null
+        );
+        return;
+      }
       const name = String(user.name || user.waProfileName || prettyPhone(convId)).slice(0, 120);
       const phone = String(user.phone || prettyPhone(convId)).replace(/\s+/g, '');
       const items = (Array.isArray(draft.items) && draft.items.length)
@@ -1181,7 +1198,6 @@ async function autoReplyTo(message) {
         : [{ productId: draft.productId, productName: draft.productName, pricePerKg: draft.pricePerKg, weightKg: draft.weightKg }];
       const createdDocs = [];
       const createdIds = [];
-      const useRazorpay = Boolean(razorpayKeyId && razorpayKeySecret);
       for (const it of items) {
         const created = await insertOrder({
           uid,
@@ -1237,6 +1253,7 @@ async function autoReplyTo(message) {
               notify: { sms: false, email: false },
               reminder_enable: false,
               notes: { orderIds: createdDocs.map((d) => d.id).join(','), convId },
+              expire_by: Math.floor(cutoffMs / 1000),
               callback_url: `${publicBaseUrl}/api/razorpay/callback`,
               callback_method: 'get',
             }),
@@ -1895,6 +1912,42 @@ app.post('/api/auth/admin/password', authLimiter, requireDb, requireAdmin, async
   res.json({ ok: true });
 }));
 
+app.get('/api/auth/admin/procurement', requireDb, requireAdmin, asyncHandler(async (_req, res) => {
+  const doc = await db.collection('authConfig').findOne({ _id: 'procurement' });
+  res.json({ email: doc?.email || process.env.PROCUREMENT_EMAIL || '', configured: Boolean(doc?.passwordHash || process.env.PROCUREMENT_PASSWORD_HASH) });
+}));
+
+app.post('/api/auth/admin/procurement', authLimiter, requireDb, requireAdmin, asyncHandler(async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  if (!email || !email.includes('@')) return res.status(400).json({ error: 'Enter a valid procurement email.' });
+  if (!password || password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  await db.collection('authConfig').updateOne(
+    { _id: 'procurement' },
+    { $set: { email, passwordHash: hashPassword(password), updatedAt: Date.now() } },
+    { upsert: true }
+  );
+  res.json({ ok: true, email });
+}));
+
+app.post('/api/auth/procurement/login', authLimiter, requireDb, asyncHandler(async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  const authDoc = await db.collection('authConfig').findOne({ _id: 'procurement' });
+  const envEmail = String(process.env.PROCUREMENT_EMAIL || '').trim().toLowerCase();
+  const validEmail = authDoc?.email || envEmail;
+  const storedHash = authDoc?.passwordHash || process.env.PROCUREMENT_PASSWORD_HASH || '';
+  if (!validEmail || email !== validEmail) {
+    return res.status(403).json({ error: 'This email is not a procurement account.' });
+  }
+  if (!storedHash || !verifyPassword(password, storedHash)) {
+    return res.status(401).json({ error: 'Wrong email or password.' });
+  }
+  const u = { uid: 'procurement', email, name: 'Procurement Team', provider: 'password', role: 'procurement' };
+  res.cookie('lm_session', jwt.sign(u, jwtSecret, { expiresIn: '7d' }), cookieOptions(7 * 864e5));
+  res.json(u);
+}));
+
 const OTP_RESEND_COOLDOWN_MS = 30_000;
 const OTP_MAX_ATTEMPTS = 5;
 // Codes are stored as a keyed hash (HMAC with the server secret), never in plain text.
@@ -2033,6 +2086,19 @@ function nextSundayIst(nowMs = Date.now()) {
   d.setUTCDate(d.getUTCDate() + ((7 - wall.getUTCDay()) % 7 || 7));
   return ymdUtc(d);
 }
+function isBookingClosedIst(nowMs = Date.now()) {
+  const wall = new Date(nowMs + IST_OFFSET_MS);
+  const day = wall.getUTCDay();
+  const hour = wall.getUTCHours();
+  return !(day === 5 || (day === 6 && hour < 21));
+}
+function nextSat9pmIstMs(nowMs = Date.now()) {
+  const wall = new Date(nowMs + IST_OFFSET_MS);
+  const daysToSat = (6 - wall.getUTCDay() + 7) % 7;
+  const satWallMs = Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate() + daysToSat, 21, 0, 0, 0);
+  const satUtcMs = satWallMs - IST_OFFSET_MS;
+  return satUtcMs > nowMs ? satUtcMs : satUtcMs + 7 * 86400_000;
+}
 const isRealDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && ymdUtc(new Date(s + 'T00:00:00Z')) === s;
 
 /* Community list: the built-in RERA list (frontend/js/societies.js) plus admin-added communities. */
@@ -2130,6 +2196,7 @@ app.post('/api/orders', requireDb, requireUser, asyncHandler(async (req, res) =>
 
   const site = await loadSite();
   if (site.ordersOpen === false) return res.status(409).json({ error: 'Orders are paused this week.' });
+  if (isBookingClosedIst()) return res.status(409).json({ error: 'Order bookings and payments closed at Saturday 9:00 PM IST.' });
   if (!site.weights.map(Number).includes(weightKg)) return res.status(400).json({ error: 'Please choose one of the available weights.' });
   if (!site.slots.includes(slot)) return res.status(400).json({ error: 'Please choose an available delivery slot.' });
   const society = await resolveSociety(societyKey);
@@ -2324,6 +2391,11 @@ function collectionGuard(req, res, next) {
   // Admins have full access
   if (u?.role === 'admin') return next();
 
+  // Procurement team can read and update delivery status on orders
+  if (u?.role === 'procurement' && c === 'orders' && (req.method === 'GET' || req.method === 'PUT')) {
+    return next();
+  }
+
   if (!u) return res.status(401).json({ error: 'Please sign in.' });
   if (adminOnlyCollections.has(c)) return res.status(403).json({ error: 'Admin access required.' });
 
@@ -2357,7 +2429,7 @@ app.get('/api/db/:collection', asyncHandler(async (req, res) => {
   if (typeof req.query.field === 'string' && /^[A-Za-z0-9_.-]+$/.test(req.query.field) && req.query.value !== undefined) {
     filter[req.query.field] = String(req.query.value);
   }
-  if (customerOwnedCollections.has(c) && u?.role !== 'admin') {
+  if (customerOwnedCollections.has(c) && u?.role !== 'admin' && u?.role !== 'procurement') {
     filter.uid = u.uid;
   }
   const docs = await db.collection(c).find(filter).toArray();
@@ -2369,7 +2441,7 @@ app.get('/api/db/:collection/:id', asyncHandler(async (req, res) => {
   const c = req.params.collection;
   const d = await db.collection(c).findOne({ _id: req.params.id });
   if (!d) return res.status(404).json(null);
-  if (customerOwnedCollections.has(c) && u?.role !== 'admin' && d.uid !== u?.uid) {
+  if (customerOwnedCollections.has(c) && u?.role !== 'admin' && u?.role !== 'procurement' && d.uid !== u?.uid) {
     return res.status(403).json({ error: 'Not allowed.' });
   }
   const { _id, ...rest } = d;
@@ -2391,14 +2463,24 @@ app.put('/api/db/:collection/:id', asyncHandler(async (req, res) => {
     delete data.uid;
   }
 
-  const prevOrder = (c === 'orders' && u?.role === 'admin')
+  let updateData = data;
+  if (u?.role === 'procurement') {
+    if (c !== 'orders') return res.status(403).json({ error: 'Not allowed.' });
+    const allowedStatuses = new Set(['out_for_delivery', 'delivered', 'cancelled']);
+    if (!allowedStatuses.has(data.status)) {
+      return res.status(400).json({ error: 'Invalid status update.' });
+    }
+    updateData = { status: data.status };
+  }
+
+  const prevOrder = (c === 'orders' && (u?.role === 'admin' || u?.role === 'procurement'))
     ? await db.collection('orders').findOne({ _id: req.params.id })
     : null;
 
-  if (merge) {
-    await db.collection(c).updateOne({ _id: req.params.id }, { $set: data }, { upsert: true });
+  if (merge || u?.role === 'procurement') {
+    await db.collection(c).updateOne({ _id: req.params.id }, { $set: updateData }, { upsert: u?.role === 'admin' });
   } else {
-    await db.collection(c).replaceOne({ _id: req.params.id }, data, { upsert: true });
+    await db.collection(c).replaceOne({ _id: req.params.id }, updateData, { upsert: true });
   }
   invalidateBootstrap(c);
 
