@@ -170,8 +170,9 @@
     const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate() + ((7 - d.getDay()) % 7 || 7));
     const fmtD = x => x.toLocaleDateString('en-IN',{weekday:'long', day:'numeric', month:'short'});
     return `<div class="window" id="orderWindow">
-      <div class="win-grid" style="grid-template-columns:1fr">
+      <div class="win-grid">
         <div class="win-item"><p class="eyebrow m mb0">Next delivery day</p><h3>${fmtD(d)}</h3><p class="muted">Delivered to your apartment community on Sunday morning.</p></div>
+        <div class="win-timer"><p class="eyebrow m mb0">Orders close at Sat 9 PM</p>${countdownHTML('heroCd','mini-count')}</div>
       </div>
     </div>`;
   }
@@ -260,8 +261,7 @@
     <section class="dark" id="fresh"><div class="wrap two">
       <div class="photo"><img src="${esc(safeUrl(C.freshImage)||'assets/butcher.jpg')}" alt="" loading="lazy"><div class="cap"><span class="eyebrow" style="display:block;margin-bottom:6px">${esc(C.freshCaptionLabel)}</span>${esc(C.freshCaption)}</div></div>
       <div><p class="eyebrow">${esc(C.freshEyebrow)}</p><h2>${esc(C.freshTitle1)} <span class="it gold">${esc(C.freshTitleItalic)}</span> ${esc(C.freshTitle2)}</h2>
-        <p class="lead mt2">${esc(C.freshText)}</p>
-        <ul class="promises">${[1,2,3,4].map(i=>`<li><div><b>${esc(C['fresh'+i+'t'])}</b><span>${esc(C['fresh'+i+'d'])}</span></div></li>`).join('')}</ul></div>
+        <p class="lead mt2">${esc(C.freshText)}</p></div>
     </div></section>
 
     <section><div class="wrap">
@@ -282,6 +282,7 @@
       <div class="hero-cta">${waBtn(C.heroCta2 || 'Order on WhatsApp', {cls:'btn btn-wa btn-lg', icon:18})}<a class="btn btn-ghost" href="#/community">${esc(C.finalCta2)}</a></div>
     </div></section>`, site, {announce:true, dark:true});
     if (profile && profile.societyKey){ $('#homeProgress').innerHTML = await progressCard(profile.societyKey) }
+    startCountdown(site);
     const h = location.hash.split('#')[2]; if (h) setTimeout(()=>{ const el=document.getElementById(h); el && el.scrollIntoView() },50);
   }
 

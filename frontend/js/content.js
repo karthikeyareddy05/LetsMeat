@@ -42,7 +42,7 @@ window.LM_CONTENT_SCHEMA = [
       ["cutsEyebrow", "Small label", "text", "A curated four"],
       ["cutsTitle", "Title", "text", "Four cuts. Done"],
       ["cutsTitleItalic", "Title italic word", "text", "right"],
-      ["cutsText", "Side paragraph", "textarea", "We don't do everything. We do the cuts a Hyderabadi kitchen actually needs-and we do them better than anyone in your community."],
+      ["cutsText", "Side paragraph", "textarea", "We don't do everything. We do the cuts a Hyderabadi kitchen actually needs and we do them better than anyone."],
       ["cutsTag", "Card tag", "text", "Limited · Sunday only"]
     ]
   },
