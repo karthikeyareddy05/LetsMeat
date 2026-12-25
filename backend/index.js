@@ -1173,7 +1173,7 @@ async function autoReplyTo(message) {
       );
       return;
     }
-    if (lower === 'order_confirm' || /^(yes|y|confirm|ok|sure)$/i.test(lower)) {
+    if (lower === 'order_confirm' || /^(yes|y|confirm|confirm order|ok|sure)$/i.test(lower)) {
       const name = String(user.name || user.waProfileName || prettyPhone(convId)).slice(0, 120);
       const phone = String(user.phone || prettyPhone(convId)).replace(/\s+/g, '');
       const items = (Array.isArray(draft.items) && draft.items.length)
@@ -2069,47 +2069,37 @@ async function resolveProduct(productId) {
 
 // Takes up to `subtotal` from the customer's wallet. Runs inside the order transaction, so the
 // deduction, the order, the wallet ledger entry and the community progress commit or fail together.
-async function reserveWallet(uid, subtotal, session) {
-  const profile = (await db.collection('users').findOne({ _id: uid }, { session })) || {};
+async function reserveWallet(uid, subtotal) {
+  const profile = (await db.collection('users').findOne({ _id: uid })) || {};
   const want = Math.min(Math.max(0, Math.floor(Number(profile.wallet) || 0)), subtotal);
   if (want <= 0) return 0;
-  const r = await db.collection('users').updateOne({ _id: uid, wallet: { $gte: want } }, { $inc: { wallet: -want } }, { session });
+  const r = await db.collection('users').updateOne({ _id: uid, wallet: { $gte: want } }, { $inc: { wallet: -want } });
   if (r.modifiedCount !== 1) throw new Error('Wallet changed during checkout.');
   return want;
 }
 
-/* Writes one order. One transaction: optional wallet deduction + order + wallet ledger + community progress.
-   If any step fails MongoDB rolls everything back. Requires a replica set (MongoDB Atlas is one).
+/* Writes one order: optional wallet deduction + order + wallet ledger + community progress.
    `decide(total)` returns the { status, payment } for the order. */
 async function insertOrder({ uid, fields, pricePerKg, weightKg, useWallet, decide }) {
   const subtotal = Math.round(pricePerKg * weightKg);
   const id = crypto.randomBytes(10).toString('base64url');
-  let created;
-  const session = client.startSession();
-  try {
-    await session.withTransaction(async () => {
-      const walletUsed = useWallet ? await reserveWallet(uid, subtotal, session) : 0;
-      const total = subtotal - walletUsed;
-      const order = { uid, ...fields, pricePerKg, weightKg, subtotal, walletUsed, total, ...decide(total), createdAt: Date.now() };
-      await db.collection('orders').insertOne({ _id: id, ...order }, { session });
-      if (walletUsed > 0) {
-        await db.collection('walletTx').insertOne({
-          _id: crypto.randomBytes(10).toString('base64url'),
-          uid,
-          amount: -walletUsed,
-          reason: 'Used on order #' + id.slice(-6).toUpperCase(),
-          createdAt: Date.now(),
-        }, { session });
-      }
-      if (order.societyKey && order.societyKey !== 'other') {
-        await db.collection('progress').updateOne({ _id: `${order.weekend}_${order.societyKey}` }, { $inc: { kg: weightKg, orders: 1 } }, { upsert: true, session });
-      }
-      created = { id, ...order };
-    }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
-  } finally {
-    await session.endSession();
+  const walletUsed = useWallet ? await reserveWallet(uid, subtotal) : 0;
+  const total = subtotal - walletUsed;
+  const order = { uid, ...fields, pricePerKg, weightKg, subtotal, walletUsed, total, ...decide(total), createdAt: Date.now() };
+  await db.collection('orders').insertOne({ _id: id, ...order });
+  if (walletUsed > 0) {
+    await db.collection('walletTx').insertOne({
+      _id: crypto.randomBytes(10).toString('base64url'),
+      uid,
+      amount: -walletUsed,
+      reason: 'Used on order #' + id.slice(-6).toUpperCase(),
+      createdAt: Date.now(),
+    });
   }
-  return created;
+  if (order.societyKey && order.societyKey !== 'other') {
+    await db.collection('progress').updateOne({ _id: `${order.weekend}_${order.societyKey}` }, { $inc: { kg: weightKg, orders: 1 } }, { upsert: true });
+  }
+  return { id, ...order };
 }
 
 /* ---- Website checkout (OFF by default) ---- */
