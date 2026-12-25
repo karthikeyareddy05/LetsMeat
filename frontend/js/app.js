@@ -92,7 +92,7 @@
   function demoBar(){ return Store.mode==='demo' ? `<div class="demo-bar"><b>Demo mode</b> — data is saved in this browser only. Add your Firebase keys in <code>js/config.js</code> to go live.</div>` : '' }
   function shell(inner, site, opts={}){
     return demoBar() + (opts.announce && C.announcement ? `<div class="announce">${esc(C.announcement)}</div>` : '') + nav(opts.dark) + inner + footer(site)
-      + `<a class="wa-float" target="_blank" rel="noopener" href="${waLink()}" aria-label="Order on WhatsApp">${waIcon(28)}<span>Order on WhatsApp</span></a>`;
+      + `<a class="wa-float" target="_blank" rel="noopener" href="${waLink()}" aria-label="Order on WhatsApp" title="Order on WhatsApp">${waIcon(56)}</a>`;
   }
 
   function countdownHTML(id, cls='countdown'){
@@ -247,7 +247,7 @@
         </div>
         <div class="hero-poster"><img src="assets/hero-poster.jpg" alt="Let's Make This Sunday A Meat Sunday"></div>
       </div>
-      <div class="hero-meta"><span>${esc(C.heroMetaLeft)}</span><span>${metaR}</span></div>
+      <div class="hero-meta"><span>${metaR}</span></div>
     </div></section>
 
     <section id="how"><div class="wrap two" style="align-items:start">
@@ -292,7 +292,7 @@
 
     <section class="dark"><div class="wrap">
       <p class="eyebrow">${esc(C.tEyebrow)}</p><h2>${esc(C.tTitle1)}<br><span class="it gold">${esc(C.tTitleItalic)}</span> ${esc(C.tTitle2)}</h2>
-      <div class="tests">${[1,2,3].map(i=>`<div class="test"><span class="q">“</span><p>${esc(C['t'+i+'q'])}</p><b>${esc(C['t'+i+'n'])}</b><small>${esc(C['t'+i+'p'])}</small></div>`).join('')}</div></div></section>
+      <div class="tests">${[1,2,3].map(i=>{const nm=String(C['t'+i+'n']||'');const init=esc(nm.trim().charAt(0).toUpperCase()||'L');return `<div class="test"><div class="test-top"><span class="q">“</span><span class="stars" aria-label="5 out of 5 stars">★★★★★</span></div><p>${esc(C['t'+i+'q'])}</p><div class="test-author"><span class="tav">${init}</span><div><b>${esc(nm)}</b><small>${esc(C['t'+i+'p'])}</small></div></div></div>`;}).join('')}</div></div></section>
 
     <section class="final" style="--final-img:url('${esc(safeUrl(C.finalImage)||'assets/curry.jpg')}')"><div class="wrap">
       <p class="eyebrow">${esc(C.finalEyebrow)}</p><h2>${esc(C.finalTitle1)}<br><span class="it gold">${esc(C.finalTitle2)}</span></h2>
@@ -574,6 +574,20 @@
     }catch(e){ console.error(e); app().innerHTML = `<div class="wrap" style="padding:80px 24px"><h2>Something went wrong</h2><p class="muted">${esc(e.message)}</p><a class="btn btn-dark" href="#/">Home</a></div>` }
   }
   window.LM_route = route;
+
+  let lastScrollY = window.scrollY || 0;
+  window.addEventListener('scroll', () => {
+    const navEl = document.querySelector('header.nav');
+    if (!navEl) return;
+    const y = window.scrollY || 0;
+    navEl.classList.toggle('scrolled', y > 20);
+    if (y <= 120 || y < lastScrollY) {
+      navEl.classList.remove('nav-hidden');
+    } else if (y > lastScrollY && !document.getElementById('navlinks')?.classList.contains('open')) {
+      navEl.classList.add('nav-hidden');
+    }
+    lastScrollY = y;
+  }, { passive: true });
 
   async function seedDemo(){
     if (Store.mode!=='demo' || await Store.get('settings','seeded')) return;
