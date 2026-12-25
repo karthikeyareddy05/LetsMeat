@@ -70,9 +70,9 @@
   function nav(onDark){
     const u=Store.user, admin=Store.isAdmin();
     return `<header class="nav ${onDark?'on-dark':''}"><div class="wrap">
-      <a class="brand" href="#/"><img class="logo" src="assets/logo.png" alt="${esc(CFG.brand)}"><span><b>${esc(CFG.brand)}</b></span></a>
+      <a class="brand" href="#/"><img class="logo" src="assets/logo.png" alt="${esc(CFG.brand)}"></a>
       <nav class="nav-links" id="navlinks">
-        <a href="#/">Home</a><a href="#/#how">How it works</a><a href="#/#cuts">Cuts</a><a href="#/#fresh">Freshness</a><a href="#/#community-buying">Community buying</a>
+        <a href="#/">Home</a><a href="#/#how">How it works</a><a href="#/#cuts">Cuts</a><a href="#/#fresh">Freshness</a><a href="#/communities">Communities</a>
       </nav>
       <div class="nav-right">
         ${admin ? `<a class="chip" href="#/admin"><span class="av">A</span>Admin</a>` : ''}
@@ -86,13 +86,13 @@
         <p class="small" style="max-width:420px;color:#B9AC9A">${esc(C.footText)}</p>
         ${waBtn(C.navWhatsappLabel || 'Order on WhatsApp', {cls:'btn btn-wa btn-sm mt1', icon:16})}</div>
       <div><h4>Explore</h4><ul><li><a href="#/#how">How it works</a></li><li><a href="#/#cuts">Curated cuts</a></li><li><a href="#/#fresh">Freshness story</a></li><li><a target="_blank" rel="noopener" href="${waLink()}">Order on WhatsApp</a></li><li><a href="#/community">Onboard your community</a></li></ul></div>
-      <div><h4>Serving</h4><ul>${String(C.footAreas||'').split('\n').filter(x=>x.trim()).map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>
+      <div><h4>Serving (Only IT Corridors)</h4><ul>${String(C.footAreas||'').split('\n').filter(x=>x.trim()).map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>
       </div><div class="fine"><span>© ${new Date().getFullYear()} ${esc(CFG.brand)} · ${esc(CFG.tagline)}.</span></div></div></footer>`;
   }
   function demoBar(){ return Store.mode==='demo' ? `<div class="demo-bar"><b>Demo mode</b> — data is saved in this browser only. Add your Firebase keys in <code>js/config.js</code> to go live.</div>` : '' }
   function shell(inner, site, opts={}){
-    return demoBar() + (opts.announce && C.announcement ? `<div class="announce">${esc(C.announcement)}</div>` : '') + nav(opts.dark) + inner + footer(site)
-      + `<a class="wa-float" target="_blank" rel="noopener" href="${waLink()}" aria-label="Order on WhatsApp" title="Order on WhatsApp">${waIcon(56)}</a>`;
+    return demoBar() + nav(opts.dark) + inner + footer(site)
+      + `<a class="wa-float" target="_blank" rel="noopener" href="${waLink()}" aria-label="Order on WhatsApp" title="Order on WhatsApp">${waIcon(44)}</a>`;
   }
 
   function countdownHTML(id, cls='countdown'){
@@ -173,7 +173,6 @@
       <div class="win-grid" style="grid-template-columns:1fr">
         <div class="win-item"><p class="eyebrow m mb0">Next delivery day</p><h3>${fmtD(d)}</h3><p class="muted">Delivered to your apartment community on Sunday morning.</p></div>
       </div>
-      <div class="win-foot"><span class="muted small">We announce each week's ordering on WhatsApp. Message us to check this Sunday's availability.</span></div>
     </div>`;
   }
 
@@ -240,24 +239,18 @@
     app().innerHTML = shell(`
     <section class="hero" style="--hero-img:url('${esc(safeUrl(C.heroImage)||'assets/hero-mutton.jpg')}')"><div class="wrap">
       <div class="hero-grid">
-        <div>
+        <div class="hero-left">
           <h1>${esc(C.heroTitle1)}<br><span class="it gold">${esc(C.heroTitle2)}</span></h1>
           <p class="lead">${esc(C.heroText)}</p>
-          <div class="hero-cta">${waBtn(C.heroCta2 || 'Order on WhatsApp', {cls:'btn btn-wa btn-lg', icon:20})}<a class="btn btn-ghost" href="#/#cuts">See cuts &amp; prices</a></div>
+          <div class="hero-cta">${waBtn(C.heroCta2 || 'Order on WhatsApp', {cls:'btn btn-wa btn-lg', icon:18})}<a class="btn btn-ghost" href="#/#cuts">See cuts &amp; prices</a></div>
+          ${windowCard(site)}
         </div>
         <div class="hero-poster"><img src="assets/hero-poster.jpg" alt="Let's Make This Sunday A Meat Sunday"></div>
       </div>
       <div class="hero-meta"><span>${metaR}</span></div>
     </div></section>
 
-    <section id="how"><div class="wrap two" style="align-items:start">
-      <div><p class="eyebrow m">${esc(C.ritualEyebrow)}</p>
-        <h2>${esc(C.ritualTitle1)}<br><span class="it maroon">${esc(C.ritualTitleItalic)}</span>${esc(C.ritualTitle2)}</h2>
-        <p class="muted mt2" style="max-width:440px">${esc(C.ritualText)}</p></div>
-      ${windowCard(site)}
-    </div></section>
-
-    <section id="cuts" style="padding-top:20px"><div class="wrap">
+    <section id="cuts" style="padding-top:40px"><div class="wrap">
       <div class="split"><div><p class="eyebrow m">${esc(C.cutsEyebrow)}</p><h2>${esc(C.cutsTitle)} <span class="it maroon">${esc(C.cutsTitleItalic)}</span>.</h2></div>
         <p class="muted small" style="max-width:360px">${esc(C.cutsText)}</p></div>
       ${cutsGrid(prods, u)}
@@ -275,20 +268,9 @@
       <div class="deliver">
         <div><p class="eyebrow m">${esc(C.delEyebrow)}</p><h2>${esc(C.delTitle1)} <span class="it maroon">${esc(C.delTitleItalic)}</span> ${esc(C.delTitle2)}</h2></div>
         <div><p class="muted" style="font-size:18px">${esc(C.delText)}</p>
-          <div class="stats"><div><b>${esc(C.delStat1)}</b><span>${esc(C.delStat1l)}</span></div><div><b>${esc(C.delStat2||LM_SOCIETIES.length.toLocaleString('en-IN'))}</b><span>${esc(C.delStat2l)}</span></div><div><b>${esc(C.delStat3)}</b><span>${esc(C.delStat3l)}</span></div></div>
+          <div class="stats"><div><b>${esc((!C.delStat1 || C.delStat1==='100+') ? '300+' : C.delStat1)}</b><span>${esc(C.delStat1l)}</span></div><div><b>${esc(C.delStat2 || '4,200+')}</b><span>${esc(C.delStat2l)}</span></div><div><b>${esc(C.delStat3)}</b><span>${esc(C.delStat3l)}</span></div></div>
           <p class="quote">${esc(C.delQuote)}</p></div>
       </div></div></section>
-
-    <section id="community-buying" style="padding-top:24px"><div class="wrap two">
-      <div><p class="eyebrow m">${esc(C.cbEyebrow)}</p><h2>${esc(C.cbTitle1)}<br><span class="it maroon">${esc(C.cbTitleItalic)}</span></h2>
-        <p class="muted mt2">${esc(community.message)}</p>
-        <div class="stats"><div><b>${community.defaultTargetKg} kg</b><span>Typical weekend target</span></div><div><b>${rs(community.discountValue)}</b><span>${community.discountMode==='per_order'?'Credit per order':'Credit per kg'}</span></div><div><b>Auto</b><span>Applied next Sunday</span></div></div>
-        <div class="flex">${waBtn('Order for my community',{cls:'btn btn-wa',icon:18,text:"Hi Let's Meat! I visited your website and would like to start ordering for my apartment community."})}</div></div>
-      <div id="homeProgress">${profile && profile.societyKey ? '' : `<div class="cb"><p class="eyebrow">How it works</p><h3>Example: a 300-flat community</h3>
-        <div class="row"><span class="serif" style="font-size:30px">22 kg <small style="font-size:16px">/ ${community.defaultTargetKg} kg</small></span><small>17 orders</small></div>
-        <div class="bar"><i style="width:${Math.min(100,Math.round(22/community.defaultTargetKg*100))}%"></i></div>
-        <small>Only ${Math.max(0,community.defaultTargetKg-22)} kg more and every buyer gets ${reward} credit — even the first person who ordered.</small></div>`}</div>
-    </div></section>
 
     <section class="dark"><div class="wrap">
       <p class="eyebrow">${esc(C.tEyebrow)}</p><h2>${esc(C.tTitle1)}<br><span class="it gold">${esc(C.tTitleItalic)}</span> ${esc(C.tTitle2)}</h2>
@@ -296,11 +278,46 @@
 
     <section class="final" style="--final-img:url('${esc(safeUrl(C.finalImage)||'assets/curry.jpg')}')"><div class="wrap">
       <p class="eyebrow">${esc(C.finalEyebrow)}</p><h2>${esc(C.finalTitle1)}<br><span class="it gold">${esc(C.finalTitle2)}</span></h2>
-      <p class="lead" style="margin:18px auto 0;color:#C9BDAD">${esc(C.finalText)}</p>
+      <p class="lead" style="margin:18px auto 0">${esc(C.finalText)}</p>
       <div class="hero-cta">${waBtn(C.heroCta2 || 'Order on WhatsApp', {cls:'btn btn-wa btn-lg', icon:18})}<a class="btn btn-ghost" href="#/community">${esc(C.finalCta2)}</a></div>
     </div></section>`, site, {announce:true, dark:true});
     if (profile && profile.societyKey){ $('#homeProgress').innerHTML = await progressCard(profile.societyKey) }
     const h = location.hash.split('#')[2]; if (h) setTimeout(()=>{ const el=document.getElementById(h); el && el.scrollIntoView() },50);
+  }
+
+  async function pageCommunities(){
+    const {site}=await LM.settings();
+    const dists = window.LM_DISTRICTS || ['Hyderabad', 'Ranga Reddy', 'Sangareddy', 'Medchal-Malkajgiri'];
+    const all = (window.LM_SOCIETIES || []).map(([name, area, dIdx]) => ({
+      name: String(name || '').trim(),
+      area: String(area || '').trim(),
+      district: dists[dIdx] || 'Hyderabad',
+    })).filter((s) => s.name);
+    const renderCards = (list) => list.length
+      ? list.map((s) => `<div class="comm-card"><b>${esc(s.name)}</b><span>${esc(s.area ? `${s.area} · ${s.district}` : s.district)}</span></div>`).join('')
+      : '<p class="muted">No matching communities found. Try another name or area.</p>';
+    app().innerHTML = shell(`
+    <section class="dark page-head" style="padding:52px 0 48px"><div class="wrap">
+      <p class="eyebrow">Delivering across Hyderabad</p>
+      <h1>Communities we <span class="it gold">serve</span>.</h1>
+      <p class="lead mt1">Search our 4,200+ curated apartment &amp; villa communities.</p>
+      <div class="comm-search-wrap mt2">
+        <input class="comm-search" id="commSearch" type="search" placeholder="Search community name, area, or district (e.g. Aparna, My Home, Kokapet)…" autocomplete="off">
+      </div>
+    </div></section>
+    <section style="padding:40px 0 64px"><div class="wrap">
+      <div class="comm-bar"><span class="muted small" id="commCount">Showing 4,200+ communities</span><a class="link" href="#/community">Can't find yours? Onboard your community →</a></div>
+      <div class="comm-grid" id="commGrid">${renderCards(all)}</div>
+    </div></section>`, site, {dark:true});
+    const inp = $('#commSearch'), grid = $('#commGrid'), count = $('#commCount');
+    if (inp && grid && count) {
+      inp.oninput = () => {
+        const term = inp.value.trim().toLowerCase();
+        const filtered = term ? all.filter((s) => s.name.toLowerCase().includes(term) || s.area.toLowerCase().includes(term) || s.district.toLowerCase().includes(term)) : all;
+        count.textContent = term ? `Showing ${filtered.length.toLocaleString('en-IN')} matching communities` : 'Showing 4,200+ communities';
+        grid.innerHTML = renderCards(filtered);
+      };
+    }
   }
 
   async function pageCommunity(){
@@ -568,6 +585,7 @@
       [C, SITE] = await Promise.all([LM.content(), LM.settings().then(x=>x.site)]);
       if (parts[0]==='admin') { LM.clearBootCache && LM.clearBootCache(); await window.LM_Admin.render(parts[1]||'dashboard', q); }
       else if (parts[0]==='order' || parts[0]==='login' || parts[0]==='account') await pageOrderOnWhatsApp(q);
+      else if (parts[0]==='communities') await pageCommunities();
       else if (parts[0]==='community') await pageCommunity();
       else await pageHome();
       if (!path.includes('#')) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });

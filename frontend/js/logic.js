@@ -25,7 +25,7 @@
       {id:"curry", name:"Curry Cut", tagline:"The Sunday classic", desc:"Bone-in mixed cuts — the cornerstone of every Hyderabadi mutton curry.", bestFor:"Slow-cooked curries, salans, Sunday pulao", price:850, active:true, sort:1},
       {id:"biryani", name:"Biryani Cut", tagline:"Cut for the dum", desc:"Larger bone-in pieces, hand-trimmed for slow dum cooking and rich marrow.", bestFor:"Hyderabadi dum biryani, kachi yakhni", price:880, active:true, sort:2},
       {id:"boneless", name:"Boneless", tagline:"Lean & tender", desc:"Carefully deboned leg cuts — uniform pieces, no gristle, no fat caps.", bestFor:"Korma, kebabs, stir-fry, sukka", price:1050, active:true, sort:3},
-      {id:"keema", name:"Keema", tagline:"Stone-ground fresh", desc:"Freshly minced after cutting — never sitting, never machine-aged.", bestFor:"Keema pav, samosa, kheema matar", price:920, active:true, sort:4}
+      {id:"keema", name:"Kheema", tagline:"Stone-ground fresh", desc:"Freshly minced after cutting — never sitting, never machine-aged.", bestFor:"Kheema pav, samosa, kheema matar", price:920, active:true, sort:4}
     ],
     posts: [
       {id:"why-sunday", slug:"why-sunday", title:"Why we only cut on Sunday mornings", excerpt:"Freshness isn't a promise you make. It's a schedule you keep.", body:"Every kilo we deliver is sourced after orders close on Saturday night and cut at dawn on Sunday.\n\nThat's why there's no freezer in our story — we simply never have stock sitting around. You order, we source, we cut, we deliver. Same day.", cover:"assets/butcher.jpg", published:true, createdAt: Date.parse('2026-11-01')},

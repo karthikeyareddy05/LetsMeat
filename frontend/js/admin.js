@@ -46,21 +46,30 @@
   /* ---------- Dashboard ---------- */
   async function dashboard(){
     const {site, community} = await LM.settings(); const wk = LM.weekendKey(site);
-    const [orders, socs, reqs, users, convs] = await Promise.all([Store.list('orders'), LM.societies(), Store.list('requests'), Store.list('users'), Store.list('whatsappConversations').catch(()=>[])]);
-    const wo = orders.filter(o=>o.weekend===wk && o.status!=='cancelled');
+    const [orders, socs, users] = await Promise.all([Store.list('orders'), LM.societies(), Store.list('users')]);
+    const liveOrders = orders.filter(o=>o.status!=='cancelled');
+    const wo = liveOrders.filter(o=>o.weekend===wk);
     const kgT = wo.reduce((s,o)=>s+Number(o.weightKg),0), unpaid = wo.filter(o=>o.status==='pending_payment'), rev = wo.filter(o=>o.status!=='pending_payment').reduce((s,o)=>s+Number(o.total)+Number(o.walletUsed||0),0);
+    const orderCountByUid = {};
+    liveOrders.forEach(o=>{ if(o.uid) orderCountByUid[o.uid]=(orderCountByUid[o.uid]||0)+1; });
+    const oldUsers = users.filter(u=>(orderCountByUid[u.id]||0)>1).length;
+    const newUsers = users.length - oldUsers;
     const bySoc = {}; wo.forEach(o=>{ const b=bySoc[o.societyKey]=bySoc[o.societyKey]||{name:o.societyName,kg:0,n:0}; b.kg+=Number(o.weightKg); b.n++ });
-    const byCut = {}; wo.forEach(o=>{ byCut[o.productName]=(byCut[o.productName]||0)+Number(o.weightKg) });
+    const byCut = {}; wo.forEach(o=>{ const c=byCut[o.productName]=byCut[o.productName]||{kg:0,n:0}; c.kg+=Number(o.weightKg); c.n++; });
     const rows = Object.entries(bySoc).map(([k,v])=>({k,...v,t:LM.targetFor(socs.byKey[k]||{},community)})).sort((a,b)=>b.kg-a.kg);
     return `<h2>Dashboard</h2><p class="sub">Delivery Sunday <b>${esc(LM.fmtSunday(wk))}</b> · orders close ${LM.nextCutoff(site).toLocaleString('en-IN',{weekday:'short',hour:'numeric',minute:'2-digit'})}</p>
-      <div class="kpis"><div class="kpi"><span>Orders this weekend</span><b>${wo.length}</b>${unpaid.length?`<small class="muted">${unpaid.length} awaiting payment</small>`:''}</div><div class="kpi"><span>Mutton to procure</span><b>${kg(kgT)}</b></div>
-        <div class="kpi"><span>Revenue (gross)</span><b>${rs(rev)}</b></div><div class="kpi"><span>Customers</span><b>${users.length}</b></div></div>
-      <div class="panel"><h3>Procurement sheet — by cut</h3>${Object.keys(byCut).length?`<table class="tbl"><tr><th>Cut</th><th>Total weight</th></tr>${Object.entries(byCut).map(([n,w])=>`<tr><td>${esc(n)}</td><td>${kg(w)}</td></tr>`).join('')}</table>`:'<p class="muted">No orders yet for this Sunday.</p>'}</div>
+      <div class="kpis">
+        <div class="kpi"><span>Orders this weekend</span><b>${wo.length}</b>${unpaid.length?`<small class="muted">${unpaid.length} awaiting payment</small>`:''}</div>
+        <div class="kpi"><span>Total orders</span><b>${liveOrders.length}</b></div>
+        <div class="kpi"><span>Mutton to procure</span><b>${kg(kgT)}</b></div>
+        <div class="kpi"><span>Revenue (gross)</span><b>${rs(rev)}</b></div>
+        <div class="kpi"><span>New users</span><b>${newUsers}</b><small class="muted">First-time / ≤1 order</small></div>
+        <div class="kpi"><span>Old users</span><b>${oldUsers}</b><small class="muted">Returning (2+ orders)</small></div>
+      </div>
+      <div class="panel"><h3>Procurement sheet — by cut</h3>${Object.keys(byCut).length?`<table class="tbl"><tr><th>Cut</th><th>Orders</th><th>Total weight</th></tr>${Object.entries(byCut).map(([n,c])=>`<tr><td>${esc(n)}</td><td>${c.n}</td><td>${kg(c.kg)}</td></tr>`).join('')}</table>`:'<p class="muted">No orders yet for this Sunday.</p>'}</div>
       <div class="panel"><h3>Community targets this weekend</h3>${rows.length?`<table class="tbl"><tr><th>Community</th><th>Orders</th><th>Kg / target</th><th>Progress</th></tr>
         ${rows.map(r=>{const pct=Math.min(100,Math.round(r.kg/r.t.targetKg*100));return `<tr><td>${esc(r.name)}</td><td>${r.n}</td><td>${kg(r.kg)} / ${r.t.targetKg} kg</td><td style="min-width:180px"><div class="bar" style="background:#EEE5D6;margin:4px 0"><i style="width:${pct}%"></i></div><small>${pct}%${pct>=100?' · target hit ✓':''}</small></td></tr>`}).join('')}</table>`:'<p class="muted">No community orders yet.</p>'}
-        <a class="btn btn-dark btn-sm mt1" href="#/admin/community">Settle weekend & credit wallets →</a></div>
-      <div class="panel"><h3>WhatsApp inbox</h3>${convs.reduce((s,x)=>s+(x.unread||0),0)} unread messages in ${convs.length} conversations · <a href="#/admin/whatsapp">open inbox</a></div>
-      <div class="panel"><h3>New community requests</h3>${reqs.filter(r=>r.status==='new').length} waiting · <a href="#/admin/requests">review</a></div>`;
+        <a class="btn btn-dark btn-sm mt1" href="#/admin/community">Settle weekend & credit wallets →</a></div>`;
   }
 
   /* ---------- WhatsApp helpers ---------- */

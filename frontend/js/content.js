@@ -69,8 +69,8 @@ window.LM_CONTENT_SCHEMA = [
       ["delTitleItalic", "Title italic", "text", "community by community"],
       ["delTitle2", "Title end", "text", "— not order by order."],
       ["delText", "Paragraph", "textarea", "Orders are grouped by gated community. Sunday routes are optimised cluster-first — so the mutton reaches you in hours, not in the heat of a delivery rider zig-zagging the city."],
-      ["delStat1", "Stat 1 number", "text", "100+"], ["delStat1l", "Stat 1 label", "text", "Flats minimum"],
-      ["delStat2", "Stat 2 number (blank = society count)", "text", ""], ["delStat2l", "Stat 2 label", "text", "Hyderabad communities"],
+      ["delStat1", "Stat 1 number", "text", "300+"], ["delStat1l", "Stat 1 label", "text", "Flats minimum"],
+      ["delStat2", "Stat 2 number (blank = society count)", "text", "4,200+"], ["delStat2l", "Stat 2 label", "text", "Hyderabad communities"],
       ["delStat3", "Stat 3 number", "text", "< 4 hrs"], ["delStat3l", "Stat 3 label", "text", "Cut to doorstep"],
       ["delQuote", "Quote", "text", "\"Smarter delivery means fresher meat.\""]
     ]

@@ -2005,7 +2005,7 @@ const DEFAULT_PRODUCTS = {
   curry: { name: 'Curry Cut', price: 850 },
   biryani: { name: 'Biryani Cut', price: 880 },
   boneless: { name: 'Boneless', price: 1050 },
-  keema: { name: 'Keema', price: 920 },
+  keema: { name: 'Kheema', price: 920 },
 };
 // Mirrors DEFAULTS.site in frontend/js/logic.js; only used by the optional website checkout.
 const DEFAULT_SITE = {
