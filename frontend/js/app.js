@@ -250,7 +250,7 @@
       <div class="hero-meta"><span>${metaR}</span></div>
     </div></section>
 
-    <section id="cuts" style="padding-top:40px"><div class="wrap">
+    <section id="cuts"><div class="wrap">
       <div class="split"><div><p class="eyebrow m">${esc(C.cutsEyebrow)}</p><h2>${esc(C.cutsTitle)} <span class="it maroon">${esc(C.cutsTitleItalic)}</span>.</h2></div>
         <p class="muted small" style="max-width:360px">${esc(C.cutsText)}</p></div>
       ${cutsGrid(prods, u)}
