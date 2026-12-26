@@ -47,11 +47,12 @@
   async function dashboard(){
     const {site, community} = await LM.settings(); const wk = LM.weekendKey(site);
     const [orders, socs, users] = await Promise.all([Store.list('orders'), LM.societies(), Store.list('users')]);
-    const liveOrders = orders.filter(o=>o.status!=='cancelled');
+    const liveOrders = orders.filter(o=>o.status!=='cancelled' && o.status!=='pending_payment');
     const wo = liveOrders.filter(o=>o.weekend===wk);
-    const kgT = wo.reduce((s,o)=>s+Number(o.weightKg),0), unpaid = wo.filter(o=>o.status==='pending_payment'), rev = wo.filter(o=>o.status!=='pending_payment').reduce((s,o)=>s+Number(o.total)+Number(o.walletUsed||0),0);
+    const unpaid = orders.filter(o=>o.weekend===wk && o.status==='pending_payment');
+    const kgT = wo.reduce((s,o)=>s+Number(o.weightKg),0), rev = wo.reduce((s,o)=>s+Number(o.total)+Number(o.walletUsed||0),0);
     const totalMuttonKg = liveOrders.reduce((s,o)=>s+Number(o.weightKg),0);
-    const totalRev = liveOrders.filter(o=>o.status!=='pending_payment').reduce((s,o)=>s+Number(o.total)+Number(o.walletUsed||0),0);
+    const totalRev = liveOrders.reduce((s,o)=>s+Number(o.total)+Number(o.walletUsed||0),0);
     const orderCountByUid = {};
     liveOrders.forEach(o=>{ if(o.uid) orderCountByUid[o.uid]=(orderCountByUid[o.uid]||0)+1; });
     const newUsers = users.filter(u=>(orderCountByUid[u.id]||0)<=1).length;
