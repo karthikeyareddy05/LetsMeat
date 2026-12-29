@@ -802,7 +802,7 @@ async function autoReplyTo(message) {
 
   if (isBookingClosedIst()) {
     await sendText(
-      "*Order Bookings Closed*\nBookings and payments for this Sunday's delivery closed at *Saturday 9:00 PM*.\n\nWe reopen on *Friday* for next Sunday's orders!",
+      "*Order Bookings Closed*\nBookings and payments for this Sunday's delivery closed at *Saturday 9:00 PM*.\n\nWe reopen on *Monday* for next Sunday's orders!",
       null
     );
     return;
@@ -1265,7 +1265,7 @@ async function autoReplyTo(message) {
       const cutoffMs = nextSat9pmIstMs();
       if (isBookingClosedIst() || (useRazorpay && cutoffMs - Date.now() < 15 * 60_000)) {
         await sendText(
-          "*Order Bookings Closed*\nBookings and payments for this Sunday's delivery closed at *Saturday 9:00 PM*.\n\nWe reopen on *Friday* for next Sunday's orders!",
+          "*Order Bookings Closed*\nBookings and payments for this Sunday's delivery closed at *Saturday 9:00 PM*.\n\nWe reopen on *Monday* for next Sunday's orders!",
           null
         );
         return;
@@ -2190,7 +2190,7 @@ function isBookingClosedIst(nowMs = Date.now()) {
   const wall = new Date(nowMs + IST_OFFSET_MS);
   const day = wall.getUTCDay();
   const hour = wall.getUTCHours();
-  return !(day === 5 || (day === 6 && hour < 21));
+  return (day === 6 && hour >= 21) || day === 0;
 }
 function nextSat9pmIstMs(nowMs = Date.now()) {
   const wall = new Date(nowMs + IST_OFFSET_MS);
