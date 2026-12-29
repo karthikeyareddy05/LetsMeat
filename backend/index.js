@@ -84,6 +84,7 @@ const metaAppSecret = (process.env.META_APP_SECRET || '').trim();
 const whatsappAccessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
 const whatsappPhoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
 const whatsappGraphVersion = process.env.WHATSAPP_GRAPH_VERSION || 'v22.0';
+const whatsappOrderFlowId = (process.env.WHATSAPP_ORDER_FLOW_ID || '30911878418402252').trim();
 const whatsappConfigured = Boolean(whatsappAccessToken && whatsappPhoneNumberId);
 // Authentication template used for customer login codes (must be approved in Meta WhatsApp Manager).
 const otpTemplateName = (process.env.WHATSAPP_OTP_TEMPLATE || 'login_otp').trim();
@@ -161,6 +162,26 @@ const sendWhatsAppList = (to, body, buttonText, rows) => graphSend({
   },
 });
 
+const sendWhatsAppFlow = (to, body, flowCta, flowId, flowToken = 'letsmeat_order') => graphSend({
+  to,
+  type: 'interactive',
+  interactive: {
+    type: 'flow',
+    body: { text: String(body).slice(0, 1024) },
+    action: {
+      name: 'flow',
+      parameters: {
+        flow_message_version: '3',
+        flow_token: String(flowToken),
+        flow_id: String(flowId),
+        flow_cta: String(flowCta || 'Choose Meat').slice(0, 20),
+        flow_action: 'navigate',
+        flow_action_payload: { screen: 'ORDER_SCREEN' },
+      },
+    },
+  },
+});
+
 const whatsappAdminPhones = new Set(
   [process.env.WHATSAPP_ADMIN_PHONES, process.env.WHATSAPP_ADMIN_PHONE]
     .filter(Boolean)
@@ -199,7 +220,18 @@ function previewOf(m) {
   let t = '';
   if (m.type === 'text') t = m.text?.body || '';
   else if (m.type === 'button') t = m.button?.text || '';
-  else if (m.type === 'interactive') t = m.interactive?.button_reply?.title || m.interactive?.list_reply?.title || '';
+  else if (m.type === 'interactive') {
+    if (m.interactive?.nfm_reply?.response_json) {
+      try {
+        const d = JSON.parse(m.interactive.nfm_reply.response_json);
+        t = `Flow: ${[d.cut, d.weight ? `${d.weight} kg` : ''].filter(Boolean).join(' · ') || 'submitted'}`;
+      } catch {
+        t = '[flow_reply]';
+      }
+    } else {
+      t = m.interactive?.button_reply?.title || m.interactive?.list_reply?.title || '';
+    }
+  }
   else if (['image', 'video', 'document', 'audio'].includes(m.type)) t = m[m.type]?.caption || `[${m.type}]`;
   else if (m.type === 'location') t = '[location]';
   else t = `[${m.type || 'message'}]`;
@@ -637,7 +669,8 @@ async function autoReplyTo(message) {
 
   const convId = digitsOnly(message.from);
   const interactiveId = message.interactive?.button_reply?.id || message.interactive?.list_reply?.id || '';
-  const rawText = String(interactiveId || message.text?.body || '').trim();
+  const nfmReplyJson = message.interactive?.nfm_reply?.response_json || '';
+  const rawText = String(interactiveId || (nfmReplyJson ? '__flow_reply__' : '') || message.text?.body || '').trim();
   if (!rawText) return;
 
   if (isWhatsAppAdmin(convId) && await handleAdminWhatsAppCommand(convId, message, rawText)) return;
@@ -700,6 +733,10 @@ async function autoReplyTo(message) {
     const sent = await sendWhatsAppList(message.from, body, buttonText, rows);
     await recordBot(sent?.messages?.[0]?.id, body, botState);
   };
+  const sendFlow = async (body, flowCta, flowId, botState) => {
+    const sent = await sendWhatsAppFlow(message.from, body, flowCta, flowId);
+    await recordBot(sent?.messages?.[0]?.id, body, botState);
+  };
 
   if (/^(stop|stop chat|end|bye|unsubscribe)$/i.test(lower)) {
     await sendText("Chat stopped. Send *HI* or *MENU* anytime to order again.", null, { handover: true });
@@ -726,8 +763,13 @@ async function autoReplyTo(message) {
     const greeting = user.name
       ? `Welcome back, *${user.name}*!${savedAddr ? `\n*Address:* ${savedAddr}` : ''}`
       : welcome;
-    const body = prefix ? `${prefix}\n\nTap *Choose Cut* below to select your cut.` : `${greeting}\n\nTap *Choose Cut* below to select your cut.`;
     const nextDraft = hasCart ? { items: keepDraft.items } : {};
+    if (whatsappOrderFlowId) {
+      const body = prefix ? `${prefix}\n\nTap *Choose Meat* below to select your cut and weight.` : `${greeting}\n\nTap *Choose Meat* below to select your cut and weight.`;
+      await sendFlow(body, 'Choose Meat', whatsappOrderFlowId, { step: 'cut', draft: nextDraft, updatedAt: Date.now() });
+      return;
+    }
+    const body = prefix ? `${prefix}\n\nTap *Choose Cut* below to select your cut.` : `${greeting}\n\nTap *Choose Cut* below to select your cut.`;
     await sendList(body, 'Choose Cut', rows, { step: 'cut', draft: nextDraft, updatedAt: Date.now() });
   };
 
@@ -798,6 +840,43 @@ async function autoReplyTo(message) {
   }
 
   const draft = { ...(state.draft || {}) };
+
+  if (nfmReplyJson) {
+    let flowData = {};
+    try { flowData = JSON.parse(nfmReplyJson); } catch {}
+    const products = await listActiveProducts();
+    const cutVal = String(flowData.cut || '').trim().toLowerCase();
+    const picked = products.find((p) => p.id.toLowerCase() === cutVal)
+      || products.find((p) => p.name.toLowerCase() === cutVal || cutVal.includes(p.name.toLowerCase()) || p.name.toLowerCase().includes(cutVal));
+    const w = parseWeightKg(flowData.weight);
+    if (!picked || !Number.isFinite(w) || w < 0.25 || w > 20) {
+      await sendMenu('Please select both a valid cut and weight.', draft);
+      return;
+    }
+    const weightKg = Math.round(w * 100) / 100;
+    draft.productId = picked.id;
+    draft.productName = picked.name;
+    draft.pricePerKg = picked.price;
+    draft.weightKg = weightKg;
+    const item = { productId: picked.id, productName: picked.name, pricePerKg: picked.price, weightKg };
+    const items = Array.isArray(draft.items) ? [...draft.items] : [];
+    const existingIdx = items.findIndex((x) => x.productId === item.productId);
+    if (existingIdx >= 0) {
+      const combinedWeight = Math.round(((Number(items[existingIdx].weightKg) || 0) + weightKg) * 100) / 100;
+      items[existingIdx] = { ...item, weightKg: combinedWeight };
+    } else {
+      items.push(item);
+    }
+    draft.items = items;
+    const cartTotal = items.reduce((s, it) => s + Math.round(it.pricePerKg * it.weightKg), 0);
+    const cartLines = items.map((it) => `• *${it.productName}* × ${it.weightKg} kg — ₹${Math.round(it.pricePerKg * it.weightKg)}`);
+    await sendButtons(
+      `*Your Cart:*\n${cartLines.join('\n')}\n*Total:* ₹${cartTotal}\n\nWant to add/modify a cut, or proceed?`,
+      [{ id: 'cart_add', title: 'Add / Update Cut' }, { id: 'cart_remove', title: 'Remove a Cut' }, { id: 'cart_done', title: 'Proceed' }],
+      { step: 'more_cuts', draft, updatedAt: Date.now() }
+    );
+    return;
+  }
 
   if (state.step === 'reg_name') {
     const nameVal = rawText.replace(/\s+/g, ' ').trim().slice(0, 80);
